@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<title>Villa Canvas · 别墅画布</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="在本机查看和编辑多层住宅的平面、三维与水电设计。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 7l6-5 6 5v7H2z' fill='%23325c50'/%3E%3C/svg%3E">
+<script type="importmap">{"imports":{"@tarikjabiri/dxf":"/vendor/dxf.js","three":"/vendor/three.module.js","three/addons/":"/vendor/addons/"}}</script>
+<link rel="stylesheet" href="/src/style.css">
+<script src="/src/main.js" type="module"></script>
+</head>
+<body>
+<main>
+  <header>
+    <div class="identity">
+      <button type="button" id="back" class="square" title="返回全屋 (Esc)" aria-label="返回全屋" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5 3 12l7 7M3 12h18"/></svg></button>
+      <div>
+        <h1 id="title">空间画布</h1>
+        <small id="source">Villa Canvas</small>
+      </div>
+    </div>
+    <select id="workspace-mode" aria-label="工作模式">
+      <option value="design">专业设计</option>
+      <option value="simple">业主浏览</option>
+      <option value="drawing">施工核对</option>
+    </select>
+    <nav class="tabs" aria-label="切换视图">
+      <button type="button" data-mode="plan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM4 11h7M11 4v4m0 6v6M15 20v-6h5"/></svg>平面</button>
+      <button type="button" data-mode="model"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/></svg>3D 灰模</button>
+      <button type="button" data-mode="real" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11 12 4l9 7M5.5 9.5V20h13V9.5M10 20v-6h4v6"/></svg>3D 实景</button>
+      <button type="button" id="experience">沉浸体验</button>
+      <button type="button" id="photo-walk" title="室内漫游 · 材质、间接光与局部反射">写实漫游</button>
+    </nav>
+    <div class="tools">
+      <button type="button" id="review">体检</button>
+      <button type="button" id="edit"><svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>编辑</button>
+      <button type="button" id="materials"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h6v13a3 3 0 0 1-6 0zM11 9l4-4 4.2 4.2L10 18.5M13.5 14H20v6H8"/></svg>换材</button>
+      <button type="button" id="furniture"><svg viewBox="0 0 24 24"><path d="M4 11V8a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v3M3 11h18v6H3zm2 6v2m14-2v2"/></svg>家具</button>
+      <button type="button" id="photo" title="更新沉浸体验、写实漫游和 3D 实景的照片级画面"><svg viewBox="0 0 24 24"><path d="M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 5"/><circle cx="16.5" cy="9" r="1.5"/></svg>照片级</button>
+      <div class="tools-more">
+        <button type="button" id="tools-more-btn" aria-haspopup="true" aria-expanded="false">更多 ▾</button>
+        <div id="tools-more-menu" class="tools-more-menu" role="menu" hidden>
+          <button id="calibrate" role="menuitem"><svg viewBox="0 0 24 24"><path d="M3 7h18v10H3zM7 7v4m4-4v3m4-3v4m4-4v3"/></svg>校尺</button>
+          <button id="lines" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11zM12.5 10l-2 4h3l-2 4"/></svg>水电</button>
+          <button id="cad" role="menuitem"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 15h16M13 15v5M8 8h5v4H8z"/></svg>施工图</button>
+          <button id="blender" role="menuitem"><svg viewBox="0 0 24 24"><circle cx="13" cy="13" r="6"/><circle cx="13" cy="13" r="2.2"/><path d="M4 13h3m1.5-5.5L11 10m-5 7.5 3.5-2.5"/></svg>Blender</button>
+          <button id="render" role="menuitem"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8m-4-3v3m-3-9 2 2 4-4"/></svg>渲染</button>
+          <button id="snapshot" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/><circle cx="12" cy="12" r="3"/></svg>取景</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <section class="work" aria-label="设计画面">
+    <div class="stage">
+        <div id="guide-bar" class="guide-bar" aria-label="设计流程指引">
+          <span>流程：</span>
+          <button data-guide="edit">① 户型/识图</button>
+          <button data-guide="calibrate">② 测绘校尺</button>
+          <button data-guide="finish">③ 换材软装</button>
+          <button data-guide="lines">④ 水电/施工图</button>
+          <button data-guide="render">⑤ 3D/AI 出图</button>
+          <button id="guide-hide" class="square" aria-label="收起流程指引" title="收起流程指引">×</button>
+        </div>
+        <div id="draft-banner" class="draft-banner" hidden>
+          <span>检测到上次未保存草稿</span>
+          <button id="draft-restore" class="mini save-now">恢复草稿</button>
+          <button id="draft-ignore" class="mini">忽略</button>
+        </div>
+        <div id="external-banner" class="draft-banner external-banner" role="alert" hidden>
+          <span>项目已被外部程序更新，你有未保存的修改</span>
+          <button id="external-load" class="mini save-now">载入外部版本</button>
+          <button id="external-keep" class="mini">保留我的草稿</button>
+        </div>
+      <div id="view"></div>
+      <div id="plan" hidden></div>
+        <div id="layers" hidden>
+          <button data-layer="furniture">家具</button>
+          <button data-layer="dims">标注</button>
+          <button data-layer="underlay">底图</button>
+          <button data-layer="cameras">机位</button>
+        </div>
+        <div id="walk-hud" class="walk-hud" hidden aria-label="3D 漫游与跨层步进按键">
+          <div class="walk-hud-head">
+            <span id="walk-hud-loc" class="walk-hud-loc">全屋鸟瞰</span>
+            <button type="button" id="walk-hud-hide" class="walk-hud-close" title="隐藏按键面板">隐藏 ×</button>
+          </div>
+          <div class="walk-keys">
+            <button type="button" class="wkey" data-wkey="KeyQ" title="降低视高（触底续按自动下楼）/ 鸟瞰缩小"><kbd>Q</kbd><span data-lbl-in="降高" data-lbl-out="缩小">降高</span></button>
+            <button type="button" class="wkey" data-wkey="KeyW" title="向前步进（可直穿门洞跨区域）/ 鸟瞰上移"><kbd>W</kbd><span data-lbl-in="前进" data-lbl-out="上移">前进</span></button>
+            <button type="button" class="wkey" data-wkey="KeyE" title="升高视高（触顶续按自动上楼）/ 鸟瞰放大"><kbd>E</kbd><span data-lbl-in="升高" data-lbl-out="放大">升高</span></button>
+            <button type="button" class="wkey" data-wkey="KeyA" title="向左步进"><kbd>A</kbd><span data-lbl-in="左移" data-lbl-out="左移">左移</span></button>
+            <button type="button" class="wkey" data-wkey="KeyS" title="向后步进"><kbd>S</kbd><span data-lbl-in="后退" data-lbl-out="下移">后退</span></button>
+            <button type="button" class="wkey" data-wkey="KeyD" title="向右步进"><kbd>D</kbd><span data-lbl-in="右移" data-lbl-out="右移">右移</span></button>
+          </div>
+          <div class="walk-steps">
+            <button type="button" class="wstep" id="walk-floor-up" title="步进到上一楼层 (F / PageUp)"><kbd>F</kbd><span>▲ 上一层</span></button>
+            <button type="button" class="wstep" id="walk-floor-down" title="步进到下一楼层 (C / PageDown)"><kbd>C</kbd><span>▼ 下一层</span></button>
+            <button type="button" class="wstep" id="walk-room-prev" title="步进到上一区域 ([)"><kbd>[</kbd><span>◀ 上区域</span></button>
+            <button type="button" class="wstep" id="walk-room-next" title="步进到下一区域 (])"><kbd>]</kbd><span>▶ 下区域</span></button>
+          </div>
+          <div class="walk-hud-foot">
+            <button type="button" class="wstep walk-enter-btn" id="walk-enter-toggle">🚶 进入房间漫游</button>
+            <small id="walk-hud-tip">拖动环视 · 步入邻区自动切换 · Esc 返回</small>
+          </div>
+        </div>
+        <button type="button" id="walk-hud-show" class="walk-hud-pill" hidden title="显示 3D 漫游与跨层按键指引">⌨ 漫游按键</button>
+      <p id="status" role="status">正在读取项目…</p>
+    </div>
+    <aside aria-label="设计工具" inert>
+      <div class="side-head">
+        <h2 id="heading"></h2>
+        <div class="side-acts">
+          <button type="button" id="undo-btn" class="square" title="撤销 (Ctrl/Cmd+Z)" aria-label="撤销" disabled>↩</button>
+          <button type="button" id="redo-btn" class="square" title="重做 (Ctrl/Cmd+Shift+Z)" aria-label="重做" disabled>↪</button>
+          <button type="button" id="close" class="square" title="收起侧栏" aria-label="收起侧栏"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6M19 5v14"/></svg></button>
+        </div>
+      </div>
+      <div id="panel"></div>
+        <div id="save-bar" class="save-bar">
+          <span id="dirty-dot" class="dirty-dot" hidden>● 有未保存修改</span>
+          <div class="save-bar-acts">
+            <button id="projects-btn" class="mini" title="多项目与多方案管理">方案库</button>
+            <button id="history-btn" class="mini" title="查看并一键恢复历史备份">历史</button>
+            <button id="save-global" class="mini save-now" title="保存当前项目 (Ctrl/Cmd+S)">保存项目</button>
+          </div>
+        </div>
+    </aside>
+  </section>
+
+  <footer>
+    <div class="left">
+      <select id="levels" aria-label="选择楼层" hidden></select>
+      <select id="rooms" aria-label="选择房间"></select>
+      <button type="button" id="reduce" title="跟随系统或手动减少动态效果">减少动效</button>
+      <button type="button" id="keys-btn" class="square" title="快捷键速查 (?)" aria-label="快捷键速查">?</button>
+    </div>
+    <span id="hint"></span>
+    <div class="right">
+      <div id="time" class="tabs light-ctrl" role="group" aria-label="昼夜与色温">
+        <button type="button" data-light="day">白天</button>
+        <button type="button" data-light="night">夜晚</button>
+          <div class="kelvin-box" title="拖动滑块或悬停滚轮微调色温 (2000K–6500K)；点色温值循环切常用档">
+            <input id="kelvin-range" type="range" min="2000" max="6500" step="100" value="3500" aria-label="灯光色温 (2000K–6500K)">
+            <button type="button" id="kelvin-val" class="kelvin-val" title="点击在 2700K / 3000K / 3500K / 4000K / 5500K 间切换">3500K</button>
+          </div>
+      </div>
+      <div id="schemes" class="tabs" role="group" aria-label="切换设计方案">
+        <button type="button" data-scheme="A">方案 A</button>
+        <button type="button" data-scheme="B">方案 B</button>
+      </div>
+    </div>
+  </footer>
+</main>
+
+<dialog id="picture" aria-label="当前视角的图片">
+  <img alt="当前三维画面">
+  <div>
+    <button type="button" id="cancel">返回</button>
+    <a id="save">保存 PNG</a>
+  </div>
+</dialog>
+  <dialog id="cad-dialog" class="cad-dialog" aria-label="CAD 施工图预览与打印">
+    <div class="cad-bar">
+      <strong id="cad-dialog-title">CAD 施工图预览</strong>
+      <div class="cad-actions">
+        <select id="cad-pages" aria-label="图纸目录"></select>
+        <label class="cad-zoom">缩放 <input id="cad-zoom" type="range" min="60" max="260" step="10" value="100"></label>
+        <button id="cad-dl-dxf" class="primary">下载 .dxf</button>
+        <button id="cad-dl-svg" class="muted">下载 .svg</button>
+        <button id="cad-print" class="muted">打印 / 另存 PDF</button>
+        <button id="cad-close">关闭</button>
+      </div>
+    </div>
+    <div id="cad-canvas" class="cad-canvas"></div>
+  </dialog>
+  <dialog id="history-dialog" class="history-dialog" aria-label="项目历史备份恢复">
+    <div class="cad-bar">
+      <strong>历史备份与一键回滚</strong>
+      <button id="history-close">关闭</button>
+    </div>
+    <div id="history-list" class="history-list"></div>
+  </dialog>
+  <dialog id="projects-dialog" class="history-dialog" aria-label="多项目与多方案库管理">
+    <div class="cad-bar">
+      <strong>多项目 / 多方案管理中心</strong>
+      <button id="projects-close">关闭</button>
+    </div>
+    <div id="projects-body" class="history-list"></div>
+  </dialog>
+  <dialog id="keys-dialog" class="history-dialog" aria-label="快捷键速查">
+    <div class="cad-bar">
+      <strong>快捷键与高频操作速查</strong>
+      <button id="keys-close">关闭</button>
+    </div>
+    <div class="keys-grid">
+      <div class="history-row"><strong>Ctrl / Cmd + Z</strong><small>全局撤销（最多 40 步）</small></div>
+      <div class="history-row"><strong>Ctrl / Cmd + Shift + Z</strong><small>重做操作</small></div>
+      <div class="history-row"><strong>Ctrl / Cmd + S</strong><small>一键保存到本地项目</small></div>
+      <div class="history-row"><strong>W / A / S / D</strong><small>3D 自由漫游走动（可无缝跨房间/区域）或鸟瞰平移</small></div>
+      <div class="history-row"><strong>Q / E</strong><small>降低 / 升高视高（触顶/触底按住可自动上/下楼）</small></div>
+      <div class="history-row"><strong>F / C（或 PageUp / PageDown）</strong><small>一键跨楼层步进（B1 ↔ 1F ↔ 2F ↔ 3F）</small></div>
+      <div class="history-row"><strong>[ / ]</strong><small>平滑步进切换到上一 / 下一房间区域</small></div>
+      <div class="history-row"><strong>R / Delete</strong><small>3D 选中家具旋转 90° / 删除</small></div>
+      <div class="history-row"><strong>2D 滚轮 / 拖空白</strong><small>2D 平面无级缩放与平移</small></div>
+      <div class="history-row"><strong>M（平面）</strong><small>两点测距：吸附墙角、墙面和家具边，按住 Shift 锁定水平/垂直，可钉住为标注</small></div>
+      <div class="history-row"><strong>R / Shift+R / Ctrl+D / Delete（平面家具）</strong><small>选中家具顺/逆时针旋转 90°、复制、删除；拖动时靠墙自动贴齐，按住 Alt 关闭</small></div>
+      <div class="history-row"><strong>Esc / ?</strong><small>返回全屋或收起工具 / 打开本速查</small></div>
+    </div>
+  </dialog>
+  <dialog id="brief-dialog" class="cad-dialog" aria-label="整案设计交底与客户汇报书">
+    <div class="cad-bar">
+      <strong id="brief-title">整案设计交底书</strong>
+      <div class="cad-actions">
+        <button id="brief-print" class="primary">打印 / 另存 PDF</button>
+        <button id="brief-close">关闭</button>
+      </div>
+    </div>
+    <div id="brief-body" class="brief-body"></div>
+  </dialog>
+<noscript>这个页面要用 JavaScript 绘制图纸和三维画面，请在浏览器设置中启用后刷新。</noscript>
+</body>
+</html>

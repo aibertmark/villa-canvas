@@ -1,0 +1,6 @@
+numpy==2.5.5
+scipy==1.18.1
+numba==0.68.1
+opencv-python-headless==5.1.0.95
+OpenEXR==3.5.5
+opencolorio==2.6.0

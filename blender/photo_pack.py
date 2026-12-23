@@ -1,0 +1,86 @@
+"""照片级漫游 4/4：GLB 量化瘦身，光照贴图/全景转 RGB9E5（带 mip，gzip），生成 AgX 调色 LUT。参数：输出目录 A B C 的贴图尺寸"""
+import sys,os,json,struct,gzip,numpy as np,cv2; sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); from photo_grade import load,proc; from photo_zone import *; FC=C
+OUT=sys.argv[1]; SZ=dict(zip('ABC',map(int,sys.argv[2:5]))); os.makedirs(OUT,exist_ok=True); W=SD+'web/'
+DT={5120:np.int8,5121:np.uint8,5122:np.int16,5123:np.uint16,5125:np.uint32,5126:np.float32}; NC={'SCALAR':1,'VEC2':2,'VEC3':3,'VEC4':4}
+def glb(g):
+    b=open(W+g+'.glb','rb').read(); n=struct.unpack('<I',b[12:16])[0]; J=json.loads(b[20:20+n]); B=memoryview(b)[28+n:]; out=bytearray(); views=[]; acc=[]
+    def put(a,target=None,**k):
+        while len(out)%4: out.append(0)
+        views.append(dict(buffer=0,byteOffset=len(out),byteLength=a.nbytes,**({'target':target} if target else {}),**({'byteStride':a.strides[0]} if target==34962 else {}))); out.extend(a.tobytes()); acc.append(dict(bufferView=len(views)-1,count=len(a),**k)); return len(acc)-1
+    def get(i):
+        a=J['accessors'][i]; v=J['bufferViews'][a['bufferView']]; c=NC[a['type']]; o=v.get('byteOffset',0)+a.get('byteOffset',0); x=np.frombuffer(B,DT[a['componentType']],a['count']*c,o); return x.reshape(-1,c) if c>1 else x
+    seen={}
+    for m in J['meshes']:
+        for p in m['primitives']:
+            M=J['materials'][p['material']] if 'material' in p else {}; tex=json.dumps(M); used={0} if 'exture' in tex else set()
+            for t in tex.split('"texCoord": ')[1:]: used.add(int(t.split('}')[0].split(',')[0]))
+            T={}
+            for k,i in p['attributes'].items():
+                if k.startswith('TEXCOORD') and int(k[-1]) not in used and int(k[-1])!=INFO[g]['lm']: continue
+                x=get(i)
+                if k=='POSITION': T[k]=put(x.astype(np.float32),34962,componentType=5126,type='VEC3',min=x.min(0).tolist(),max=x.max(0).tolist())
+                elif k=='NORMAL': T[k]=put(np.c_[np.round(x*127),np.zeros(len(x))].astype(np.int8),34962,componentType=5120,normalized=True,type='VEC3')
+                elif k in('_LIGHT','_LAMP'): T[k]=put(np.c_[np.round((np.clip(x,0,20)/20)**(1/3)*65535),np.zeros(len(x))].astype(np.uint16),34962,componentType=5123,normalized=True,type='VEC4')
+                elif k=='_COL':
+                    x=x.astype(np.float32)/(65535 if x.dtype==np.uint16 else 255 if x.dtype==np.uint8 else 1); y=np.ones((len(x),4)); y[:,:3]=x[:,:3]
+                    if y.min()<.999: T['COLOR_0']=put(np.round(np.sqrt(np.clip(y,0,1))*255).astype(np.uint8),34962,componentType=5121,normalized=True,type='VEC4')
+                elif k.startswith('TEXCOORD'): T[k]=put(x.astype(np.float32),34962,componentType=5126,type='VEC2')
+            p['attributes']=T; x=get(p['indices']); x=x.astype(np.uint16 if x.max()<65535 else np.uint32); p['indices']=put(x,34963,componentType=5123 if x.dtype==np.uint16 else 5125,type='SCALAR')
+    for i in J.get('images',[]):
+        v=J['bufferViews'][i['bufferView']]; a=np.frombuffer(B,np.uint8,v['byteLength'],v.get('byteOffset',0)); put(a); acc.pop(); i['bufferView']=len(views)-1
+    J['accessors'],J['bufferViews']=acc,views; J.setdefault('extensionsUsed',[]).append('KHR_mesh_quantization'); J.setdefault('extensionsRequired',[]).append('KHR_mesh_quantization')
+    while len(out)%4: out.append(0)
+    J['buffers']=[dict(byteLength=len(out))]; j=json.dumps(J,separators=(',',':')).encode(); j+=b' '*(-len(j)%4)
+    with open(f'{OUT}/{SET}_{g}.glb','wb') as f: f.write(struct.pack('<4sII',b'glTF',2,28+len(j)+len(out))+struct.pack('<I4s',len(j),b'JSON')+j+struct.pack('<I4s',len(out),b'BIN\0')+out)
+    print(g,'%.0f MB'%(os.path.getsize(f'{OUT}/{SET}_{g}.glb')/1e6))
+def e9(x):
+    x=np.clip(np.nan_to_num(x),0,65000).astype(np.float64); m=x.max(-1); e=np.maximum(-16,np.floor(np.log2(np.maximum(m,1e-12))))+16; s=2.**(e-24); e=e+(np.round(m/s)>511); s=2.**(e-24); q=np.minimum(np.round(x/s[...,None]),511).astype(np.uint32); return q[...,0]|q[...,1]<<9|q[...,2]<<18|e.astype(np.uint32)<<27
+def tex(name,x,mips=True):
+    h,w=x.shape[:2]; parts=[e9(x)]
+    while mips and min(x.shape[:2])>1: x=cv2.resize(x,(max(1,x.shape[1]//2),max(1,x.shape[0]//2)),interpolation=cv2.INTER_AREA); parts.append(e9(x))
+    with gzip.open(f'{OUT}/{SET}_{name}.bin','wb',4) as f:
+        for p in parts: f.write(p.tobytes())
+    return dict(file=SET+'_'+name+'.bin',w=w,h=h,levels=len(parts))
+INFO=json.load(open(W+'info.json')); T={}
+if '--only' in sys.argv: [glb(g) for g in sys.argv[sys.argv.index('--only')+1:]]; sys.exit()
+SPLIT='--split' in sys.argv; Y='S' if SPLIT else ''      # 日光、灯光各一份，网页相加
+def lamps(e):      # 灯光贴图（分辨率减半）、反射探针，以及烘焙时各房间的灯光设置：网页据此折算调灯倍数
+    for g,s_ in SZ.items():
+        p=f'{SD}{g}L_{s_//2}_dn.exr'
+        if os.path.exists(p): e['tex']['lamp_'+g]=tex('lamp_'+g,load(p))
+    for p in e['probes']: n=p['tex']; x=np.clip(load(f'{SD}{n}L.exr'),0,60); e['tex'][n+'_lamp']=tex(n+'_lamp',np.roll(x,-x.shape[1]//4,1)[::-1].copy(),False)
+    for n,v in FC.get('light',{}).items():      # 灯光基准值写在配置里：烘焙亮度不随网页滑块变化，不能取项目当时的值
+        if n in e['rooms']: e['rooms'][n]['light']=v
+    e['lamp']=e['sun']=True
+if '--maps' not in sys.argv:
+    for g in ('A','B','C','G','Vi','Vo'):
+        if os.path.exists(W+g+'.glb'): glb(g)
+for g,s in SZ.items():
+    p=f'{SD}{g}{Y}_{s}_dn.exr'
+    if os.path.exists(p): T[g]=tex('lm_'+g,load(p))
+N=64
+PR=list(FC.get('probes') or [f'probe_{k}' for k in range(len(FC['rooms']))])
+for n in PR: x=np.clip(load(f'{SD}{n}{Y}.exr'),0,60); T[n]=tex(n,np.roll(x,-x.shape[1]//4,1)[::-1].copy(),False)
+far=np.clip(load(SD+'far.exr'),0,60)
+if FC.get('farDark'): u=abs((np.arange(far.shape[1])+.5)/far.shape[1]-.5); far=far*(1-.985*np.clip((u-.22)/.06,0,1))[None,:,None]      # 背面那扇门外没有建模，画成暗处
+T['far']=tex('far',far)
+if not os.path.exists(OUT+'/lut.bin'):
+    P=proc(0.); s=2.**(np.linspace(0,1,N)*16-10); s[0]=0; L=np.stack(np.meshgrid(s,s,s,indexing='ij')[::-1],-1).reshape(1,-1,3).astype(np.float32).copy(); P[0].applyRGB(L); P[1].applyRGB(L); L=np.c_[L[0],np.ones(N**3)].clip(0,1).astype(np.float16); gzip.open(OUT+'/lut.bin','wb').write(L.tobytes())
+q=lambda x,y,z:[round(x,3),round(z,3),round(-y,3)]
+if True:
+    def edge(r): # 与别的房间相邻的一侧，分界放在墙（门扇）里，免得门缝映出隔壁的窗
+        o=[]
+        for i in range(4):
+            ax=i%2; lo,hi=sorted((r[1-ax],r[3-ax])); sg=-1 if i<2 else 1
+            near=any(s is not r and min(hi,s[3-ax])-max(lo,s[1-ax])>.1 and s[ax]<r[i]+sg*.15<s[ax+2] for s in FC['rooms'].values()); o.append(r[i]-sg*.05 if near else r[i]+sg*.06)
+        return o
+    R=FC['rooms']; prb=[dict(tex=f'probe_{k}',at=q(*r[7],r[4]+1.5),box=[q(r[0],r[3],r[4]),q(r[2],r[1],r[4]+r[5])],area=[q(e[0],e[3],r[4]-.2),q(e[2],e[1],r[4]+r[5]+.2)],soft=.06) for k,r in enumerate(R.values()) for e in [edge(r)]]
+    MR=FC.get('mirror',{}); rooms={n:dict(exposure=r[6],**({'mirror':[r[4],MR[n]]} if n in MR else {})) for n,r in R.items()}
+H=FC.get('hall')
+if H:      # 长条大厅用两个探针，沿进深方向柔和过渡：小房间在前，大厅的两个在后
+    n,s_=H['probes']; a,w=H['split']; at=lambda k:q(*FC['probes'][k]); prb=prb[:len(FC['probes'])-2]+[dict(tex=n,at=at(n),box=H['box'],area=[[-99,-99,-99],[99,99,a]],soft=w),dict(tex=s_,at=at(s_),box=H['box'],area=[[-9,-9,-9],[99,99,99]],soft=.1)]
+entry=dict(id=SET,rooms=rooms,tex=T,lm={g:INFO[g]['lm'] for g in 'ABC' if g in INFO},groups=[g for g in ('A','B','G','Vi','C','Vo') if g in INFO],probes=prb)
+if SPLIT: lamps(entry)
+mf=OUT+'/manifest.json'; J=json.load(open(mf)) if os.path.exists(mf) else {}
+if J.get('version')!=2: J=dict(version=2,lut=dict(file='lut.bin',n=N),sets=[])
+J['sets']=[s for s in J['sets'] if s['id']!=SET]+[entry]; json.dump(J,open(mf+'.tmp','w')); os.replace(mf+'.tmp',mf); print('## 清单',[s['id'] for s in J['sets']],{k:v['w'] for k,v in T.items()})

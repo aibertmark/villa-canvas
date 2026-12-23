@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "title": "湖畔小筑 · 虚构示例",
+  "rooms": [
+    {"id": "parlor", "name": "起居室", "kind": "lounge", "x": 0, "z": 0, "width": 5.4, "depth": 4.2, "height": 2.7, "finishes": {"floor": "teak", "wall": "ivory", "wood": "walnut"}},
+    {"id": "bedroom", "name": "南卧室", "kind": "sleep", "x": 5.4, "z": 0, "width": 3.6, "depth": 4.2, "height": 2.7, "finishes": {"floor": "ash", "wall": "clay", "wood": "maple"}},
+    {"id": "dinette", "name": "早餐厅", "kind": "dining", "x": 0, "z": 4.2, "width": 3.0, "depth": 3.3, "height": 2.7, "finishes": {"floor": "terrazzo", "wall": "moss", "wood": "maple"}},
+    {"id": "foyer", "name": "门厅", "kind": "empty", "x": 3.0, "z": 4.2, "width": 2.4, "depth": 3.3, "height": 2.7, "finishes": {"floor": "terrazzo", "wall": "ivory", "wood": "slate"}},
+    {"id": "studio", "name": "画室", "kind": "work", "x": 5.4, "z": 4.2, "width": 3.6, "depth": 3.3, "height": 2.7, "finishes": {"floor": "teak", "wall": "sky", "wood": "slate"}}
+  ],
+  "materials": [
+    {"id": "teak", "name": "柚木地板", "surface": "floor", "color": "#b5835a", "pattern": "oak"},
+    {"id": "ash", "name": "水洗白蜡木", "surface": "floor", "color": "#d9cdb8", "pattern": "oak"},
+    {"id": "terrazzo", "name": "浅灰水磨石", "surface": "floor", "color": "#c4c3bd", "pattern": "stone"},
+    {"id": "ivory", "name": "象牙白乳胶漆", "surface": "wall", "color": "#f1ebe0", "pattern": "plain"},
+    {"id": "clay", "name": "陶土粉灰泥", "surface": "wall", "color": "#e3cfc2", "pattern": "plain"},
+    {"id": "moss", "name": "苔绿灰泥", "surface": "wall", "color": "#c9d2bd", "pattern": "plain"},
+    {"id": "sky", "name": "晨雾蓝", "surface": "wall", "color": "#d3dfe5", "pattern": "plain"},
+    {"id": "walnut", "name": "黑胡桃木皮", "surface": "wood", "color": "#6b4a35", "pattern": "oak"},
+    {"id": "maple", "name": "枫木木皮", "surface": "wood", "color": "#d9bb93", "pattern": "oak"},
+    {"id": "slate", "name": "深岩灰哑光漆", "surface": "wood", "color": "#4b5358", "pattern": "plain"}
+  ],
+  "routes": [
+    {"id": "riser-water", "name": "早餐厅给水", "kind": "water", "room": "dinette", "detail": "从门厅进水点接到早餐厅水吧，位置为虚构。", "points": [[3.4, 0.4, 7.2], [0.3, 0.4, 7.2], [0.3, 0.4, 5.1], [0.3, 1.0, 5.1]]},
+    {"id": "sofa-power", "name": "沙发侧插座", "kind": "power", "room": "parlor", "detail": "由门厅配电箱引到起居室西墙的虚构回路。", "points": [[3.3, 1.7, 4.6], [3.3, 0.3, 4.6], [3.3, 0.3, 3.9], [0.2, 0.3, 3.9], [0.2, 0.3, 1.6]]},
+    {"id": "bedroom-light", "name": "卧室顶灯", "kind": "light", "room": "bedroom", "detail": "从门边开关沿墙上升，再到房间中央的虚构走线。", "points": [[5.6, 1.3, 3.9], [5.6, 2.6, 3.9], [7.2, 2.6, 3.9], [7.2, 2.6, 2.1]]},
+    {"id": "desk-network", "name": "画室网口", "kind": "network", "room": "studio", "detail": "门厅弱电箱到画桌旁网口的虚构走线。", "points": [[4.6, 0.3, 7.3], [8.8, 0.3, 7.3], [8.8, 0.3, 5.9]]}
+  ]
+}

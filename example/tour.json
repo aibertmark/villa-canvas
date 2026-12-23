@@ -1,0 +1,345 @@
+{
+  "version": 2,
+  "title": "共墙与楼层 · 虚构样板",
+  "rooms": [
+    {
+      "id": "parlor",
+      "name": "起居室",
+      "kind": "lounge",
+      "x": 0,
+      "z": 0,
+      "width": 4.8,
+      "depth": 4.1,
+      "height": 2.8,
+      "finishes": {
+        "floor": "teak",
+        "wall": "ivory",
+        "wood": "walnut"
+      },
+      "openings": [
+        {
+          "id": "entry",
+          "kind": "door",
+          "wall": 1,
+          "offset": 0.75,
+          "width": 0.9,
+          "height": 2.1
+        }
+      ]
+    },
+    {
+      "id": "kitchen",
+      "name": "L 形厨房",
+      "kind": "empty",
+      "height": 2.8,
+      "finishes": {
+        "floor": "ash",
+        "wall": "clay",
+        "wood": "maple"
+      },
+      "contour": [
+        [
+          4.8,
+          0
+        ],
+        [
+          8.2,
+          0
+        ],
+        [
+          8.2,
+          2
+        ],
+        [
+          7,
+          2
+        ],
+        [
+          7,
+          4.1
+        ],
+        [
+          4.8,
+          4.1
+        ]
+      ],
+      "openings": [
+        {
+          "id": "light",
+          "wall": 0,
+          "offset": 0.7,
+          "width": 1.8,
+          "height": 1.2,
+          "sill": 0.95,
+          "kind": "window"
+        }
+      ],
+      "services": {
+        "air": {
+          "x": 500,
+          "z": 500,
+          "vx": 1000,
+          "vz": 600,
+          "drop": 300,
+          "unit": 250,
+          "clearance": 100,
+          "duct": 260,
+          "insulation": 30,
+          "vent": 180
+        },
+        "drain": {
+          "x": 600,
+          "z": 400,
+          "length": 2500,
+          "slope": 1,
+          "start": -100,
+          "outlet": -110,
+          "diameter": 50,
+          "grate": -5,
+          "recess": 240
+        }
+      }
+    },
+    {
+      "id": "library",
+      "name": "二层书房",
+      "kind": "work",
+      "x": 0,
+      "z": 0,
+      "width": 4.8,
+      "depth": 3.2,
+      "height": 2.8,
+      "finishes": {
+        "floor": "terrazzo",
+        "wall": "moss",
+        "wood": "maple"
+      },
+      "level": 2,
+      "elevation": 3,
+      "voids": [
+        {
+          "id": "opening",
+          "name": "楼板洞",
+          "x": 0.3,
+          "z": 1.1,
+          "width": 0.9,
+          "depth": 0.7
+        }
+      ]
+    },
+    {
+      "id": "hall1",
+      "name": "候梯厅1",
+      "kind": "empty",
+      "x": -3.4,
+      "z": 0,
+      "width": 3.4,
+      "depth": 3.2,
+      "height": 2.8,
+      "level": 1,
+      "elevation": 0,
+      "finishes": {
+        "floor": "teak",
+        "wall": "ivory",
+        "wood": "walnut"
+      },
+      "openings": [
+        {
+          "id": "foyer1",
+          "wall": 1,
+          "kind": "archway",
+          "offset": 1,
+          "width": 1.2,
+          "height": 2.1
+        }
+      ]
+    },
+    {
+      "id": "hall2",
+      "name": "候梯厅2",
+      "kind": "empty",
+      "x": -3.4,
+      "z": 0,
+      "width": 3.4,
+      "depth": 3.2,
+      "height": 2.8,
+      "level": 2,
+      "elevation": 3,
+      "finishes": {
+        "floor": "teak",
+        "wall": "ivory",
+        "wood": "walnut"
+      },
+      "openings": [
+        {
+          "id": "foyer2",
+          "wall": 1,
+          "kind": "archway",
+          "offset": 1,
+          "width": 1.2,
+          "height": 2.1
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "id": "teak",
+      "name": "柚木地板",
+      "surface": "floor",
+      "color": "#b5835a",
+      "pattern": "oak",
+      "tileMeters": 1.2,
+      "grainAngle": 45,
+      "roughness": 0.4
+    },
+    {
+      "id": "ash",
+      "name": "水洗白蜡木",
+      "surface": "floor",
+      "color": "#d9cdb8",
+      "pattern": "oak"
+    },
+    {
+      "id": "terrazzo",
+      "name": "浅灰水磨石",
+      "surface": "floor",
+      "color": "#c4c3bd",
+      "pattern": "stone"
+    },
+    {
+      "id": "ivory",
+      "name": "象牙白乳胶漆",
+      "surface": "wall",
+      "color": "#f1ebe0",
+      "pattern": "plain"
+    },
+    {
+      "id": "clay",
+      "name": "陶土粉灰泥",
+      "surface": "wall",
+      "color": "#e3cfc2",
+      "pattern": "plain"
+    },
+    {
+      "id": "moss",
+      "name": "苔绿灰泥",
+      "surface": "wall",
+      "color": "#c9d2bd",
+      "pattern": "plain"
+    },
+    {
+      "id": "sky",
+      "name": "晨雾蓝",
+      "surface": "wall",
+      "color": "#d3dfe5",
+      "pattern": "plain"
+    },
+    {
+      "id": "walnut",
+      "name": "黑胡桃木皮",
+      "surface": "wood",
+      "color": "#6b4a35",
+      "pattern": "oak"
+    },
+    {
+      "id": "maple",
+      "name": "枫木木皮",
+      "surface": "wood",
+      "color": "#d9bb93",
+      "pattern": "oak"
+    },
+    {
+      "id": "slate",
+      "name": "深岩灰哑光漆",
+      "surface": "wood",
+      "color": "#4b5358",
+      "pattern": "plain"
+    }
+  ],
+  "routes": [],
+  "items": [
+    {
+      "id": "cabinet01",
+      "name": "厨房高柜",
+      "room": "kitchen",
+      "position": [
+        1,
+        0,
+        3.6
+      ],
+      "size": [
+        1.6,
+        2.2,
+        0.6
+      ],
+      "rotation": [
+        0,
+        3.141592653589793,
+        0
+      ],
+      "source": "procedural",
+      "cabinet": {
+        "type": "double",
+        "travel": 400,
+        "board": 18,
+        "back": 9,
+        "plinth": 80,
+        "shelves": 2,
+        "gap": 2
+      }
+    }
+  ],
+  "links": [
+    {
+      "id": "lift01",
+      "type": "lift",
+      "a": "hall1",
+      "b": "hall2",
+      "start": [
+        -2.2,
+        1.6
+      ],
+      "end": [
+        -2.2,
+        1.6
+      ],
+      "width": 950,
+      "height": 2100,
+      "sill": 0,
+      "turn": 1600,
+      "carW": 1200,
+      "carD": 1500,
+      "verified": true,
+      "name": "虚构电梯",
+      "source": "教学假设，非现场测量"
+    }
+  ],
+  "walls": [
+    {
+      "id": "arc",
+      "name": "观景窗",
+      "a": [
+        7.235623892592502,
+        0.7041422239453285
+      ],
+      "b": [
+        7.235623892592502,
+        2.6958577760546714
+      ],
+      "height": 2.7,
+      "material": "glass",
+      "thickness": 0.025,
+      "arc": {
+        "center": [
+          6.4,
+          1.7
+        ],
+        "radius": 1.3,
+        "start": -50,
+        "sweep": 100
+      },
+      "unitPrice": 500
+    }
+  ]
+}
