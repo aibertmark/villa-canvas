@@ -2980,7 +2980,7 @@ function start({ project: initial, source, readOnly, revision }) {
 
   function cadExportFileTag(opts) {
     const lvTag = opts.level == null ? 'all' : formatLevel(opts.level)
-    return `room-canvas-${opts.sheet}-${lvTag}`
+    return `villa-canvas-${opts.sheet}-${lvTag}`
   }
 
   function openCadPreview() {
@@ -3262,7 +3262,7 @@ function start({ project: initial, source, readOnly, revision }) {
     }, 'muted full')
     const boqBtn = button('导出主材与水电工程量清单 (.csv / Excel)', () => {
       const csv = generateBoqCsv(activeDesign(), { level: currentCadOptions().level })
-      saveText(`room-canvas-boq-${currentCadOptions().level == null ? 'all' : formatLevel(currentCadOptions().level)}.csv`, csv, 'text/csv;charset=utf-8')
+      saveText(`villa-canvas-boq-${currentCadOptions().level == null ? 'all' : formatLevel(currentCadOptions().level)}.csv`, csv, 'text/csv;charset=utf-8')
       notify('已导出含 5% 主材损耗、单面背景墙、软装表与水电开料数的 BOQ 清单！')
     }, 'muted full')
     const briefBtn = button('一键生成整案设计交底书 / 客户汇报 PDF', openBriefingDialog, 'muted full')

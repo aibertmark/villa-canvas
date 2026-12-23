@@ -825,16 +825,16 @@ export async function createViewer({ root = appRoot, example = false, driveId, d
         const tag = `${sheet}${level == null ? '_all' : '_L' + level}`
         if (format === 'svg') {
           const svg = generateCadSvg(current.project, opts)
-          res.setHeader('Content-Disposition', `attachment; filename="room-canvas-${tag}.svg"`)
+          res.setHeader('Content-Disposition', `attachment; filename="villa-canvas-${tag}.svg"`)
           return send(200, svg, '.svg')
         }
         if (format === 'csv' || format === 'boq') {
           const csv = generateBoqCsv(current.project, { level })
-          res.setHeader('Content-Disposition', `attachment; filename="room-canvas-boq-${level == null ? 'all' : 'L' + level}.csv"`)
+          res.setHeader('Content-Disposition', `attachment; filename="villa-canvas-boq-${level == null ? 'all' : 'L' + level}.csv"`)
           return send(200, csv, '.csv')
         }
         const dxf = generateCadDxf(current.project, opts)
-        res.setHeader('Content-Disposition', `attachment; filename="room-canvas-${tag}.dxf"`)
+        res.setHeader('Content-Disposition', `attachment; filename="villa-canvas-${tag}.dxf"`)
         return send(200, dxf, '.dxf')
       } catch (err) {
         return send(400, JSON.stringify({ error: err.message || '生成 CAD 施工图失败。' }), '.json')

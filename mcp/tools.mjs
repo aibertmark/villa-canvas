@@ -972,7 +972,7 @@ export function createTools(store) {
         return { ...info, content }
       }
       const tag = [sheet, level == null ? 'all' : formatLevel(level), room && 'room', page !== undefined && 'p' + page].filter(Boolean).join('-')
-      return { ...info, file: await writeExport(store.root, 'room-canvas-' + tag + '-' + new Date().toISOString().replace(/\D/g, '').slice(0, 14) + '-' + randomUUID().slice(0, 4) + '.' + format, content) }
+      return { ...info, file: await writeExport(store.root, 'villa-canvas-' + tag + '-' + new Date().toISOString().replace(/\D/g, '').slice(0, 14) + '-' + randomUUID().slice(0, 4) + '.' + format, content) }
     }
   })
 
