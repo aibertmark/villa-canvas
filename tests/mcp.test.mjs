@@ -59,7 +59,7 @@ const file = root => join(root, 'private', 'project.json')
 const disk = async root => JSON.parse(await readFile(file(root), 'utf8'))
 const roomOf = (p, id) => p.rooms.find(r => r.id === id)
 
-test('stdio 进程完成握手，列出 20 个工具与只读资源，输出不混入日志', async t => {
+test('stdio 进程完成握手，列出 21 个工具与只读资源，输出不混入日志', async t => {
   const root = await workspace(t)
   const transport = new StdioClientTransport({ command: process.execPath, args: [join(repo, 'mcp', 'server.mjs'), '--tour', '--root', root], stderr: 'ignore' })
   const client = new Client({ name: 'stdio-test', version: '1.0.0' })
@@ -67,6 +67,7 @@ test('stdio 进程完成握手，列出 20 个工具与只读资源，输出不�
   client.onerror = e => errors.push(e)
   await client.connect(transport)
   t.after(() => client.close())
+  assert.equal(client.getServerVersion().name, 'villa-canvas')
   assert.match(client.getInstructions(), /rc_get_summary/)
 
   const { tools } = await client.listTools()
@@ -80,10 +81,11 @@ test('stdio 进程完成握手，列出 20 个工具与只读资源，输出不�
 
   const { resources } = await client.listResources()
   const uris = resources.map(r => r.uri)
-  for (const uri of ['roomcanvas://project', 'roomcanvas://summary', 'roomcanvas://rooms/parlor', 'roomcanvas://docs/data']) assert.ok(uris.includes(uri), uri)
-  const project = JSON.parse((await client.readResource({ uri: 'roomcanvas://project' })).contents[0].text)
+  assert.ok(uris.every(uri => uri.startsWith('villa-canvas://')))
+  for (const uri of ['villa-canvas://project', 'villa-canvas://summary', 'villa-canvas://rooms/parlor', 'villa-canvas://docs/data']) assert.ok(uris.includes(uri), uri)
+  const project = JSON.parse((await client.readResource({ uri: 'villa-canvas://project' })).contents[0].text)
   assert.equal(project.rooms.length, 5)
-  const room = JSON.parse((await client.readResource({ uri: 'roomcanvas://rooms/kitchen' })).contents[0].text)
+  const room = JSON.parse((await client.readResource({ uri: 'villa-canvas://rooms/kitchen' })).contents[0].text)
   assert.equal(room.walls.length, 6)
 
   const { call } = helpers(client)
@@ -579,7 +581,7 @@ test('交互设备 MCP 逐件操作、场景例外、批次原子性及 A/B 隔�
   await call('rc_set_experience',{action:'room',room:'parlor',k:2700,window:true,curtain:false})
   await call('rc_set_experience',{action:'door',room:'parlor',opening:'entry',open:true,sliding:true})
   await call('rc_set_experience',{action:'options',night:true,show:false,autoTour:true})
-  const data=JSON.parse((await client.readResource({uri:'roomcanvas://interactions'})).contents[0].text)
+  const data=JSON.parse((await client.readResource({uri:'villa-canvas://interactions'})).contents[0].text)
   assert.equal(data.experience.autoTour,true)
   assert.equal(data.rooms[0].environment.k,2700)
   assert.equal(data.rooms[0].doors[0].sliding,true)
@@ -694,7 +696,7 @@ test('照片级做法可由工具和资源读取，未配置时说明原因且�
   const { client, call, fails } = await connect(t, { root })
   const { guide } = await call('rc_blender_and_render', { action: 'photo_guide' })
   for (const part of ['## 流程', '## 踩过的坑', '## 验收', '## 新户型']) assert.ok(guide.includes(part), part)
-  const { contents } = await client.readResource({ uri: 'roomcanvas://docs/photoreal' })
+  const { contents } = await client.readResource({ uri: 'villa-canvas://docs/photoreal' })
   assert.equal(contents[0].text, guide)
   assert.match(client.getInstructions(), /photo_guide/)
   assert.equal((await call('rc_blender_and_render', { action: 'photo_status' })).ready, false)

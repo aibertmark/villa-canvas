@@ -20,7 +20,7 @@ const instructions = `Villa Canvas 本地户型与装修设计工具。
 - 误操作用 rc_manage_snapshots 的 undo 回滚。
 - 不要把推测尺寸写成实测值。解锁尺寸、标记已核实、云端 AI（识图、AI 精修、AI 规划）、云端渲染、外网下载素材、覆盖原始结构基准和永久删除都须先征得用户同意，相应动作要求显式确认参数。
 - 写实漫游用 rc_blender_and_render 的 walk_status、set_walk_quality、bake_walk、cloud_bake。bakeSize 为 256 地面预览、2048 或 4096 全表面。先传 dryRun=true，确认后再烘焙。修改几何或材质后查看 stale。
-- 要做照片级画面（漫游或效果图）时，先读 rc_blender_and_render 的 photo_guide（资源 roomcanvas://docs/photoreal 内容相同），按其中的流程和验收标准做。photo_status 查哪些楼层已过期，photo_update 在后台更新，photo_stop 停止。
+- 要做照片级画面（漫游或效果图）时，先读 rc_blender_and_render 的 photo_guide（资源 villa-canvas://docs/photoreal 内容相同），按其中的流程和验收标准做。photo_status 查哪些楼层已过期，photo_update 在后台更新，photo_stop 停止。
 - 烘焙或出终稿前先用 rc_blender_and_render 的 asset_qa 体检素材。submit 的 projection=panorama 出 360° 全景（宽为高的 2 倍），region 只渲染局部，便于低成本试渲。
 - Drive 项目先用 drive_status、drive_list，drive_save 新建快照，drive_queue 写入 Colab 队列，drive_flow 从 Drive 选择参考图并回存。上传前先预览。
 - 同一工具用 flow_status 查看 Google Flow 项目，flow_image 预览或生成，flow_gallery 查看本地图片。生成前确认上传的文件和额度消耗，不自动重试。
@@ -30,8 +30,8 @@ const instructions = `Villa Canvas 本地户型与装修设计工具。
 /** 创建 MCP Server。example 为 true 或 'tour' 时进入只读沙盒。 */
 export async function createMcpServer({ root = repo, example = false } = {}) {
   const store = createStore({ root, example })
-  const { version } = JSON.parse(await readFile(path.join(repo, 'package.json'), 'utf8'))
-  const server = new McpServer({ name: 'room-canvas', version }, { instructions })
+  const { name, version } = JSON.parse(await readFile(path.join(repo, 'package.json'), 'utf8'))
+  const server = new McpServer({ name, version }, { instructions })
 
   for (const { name, config, run } of createTools(store)) {
     server.registerTool(name, config, async args => {
@@ -46,17 +46,17 @@ export async function createMcpServer({ root = repo, example = false } = {}) {
   const json = (uri, data) => ({ contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(data, null, 2) }] })
   const resource = (name, uri, title, description, read, mimeType = 'application/json') =>
     server.registerResource(name, uri, { title, description, mimeType }, read)
-  resource('project', 'roomcanvas://project', '完整项目', '当前项目 JSON，含 A/B 两案', async uri => json(uri, (await store.view()).full))
-  resource('interactions','roomcanvas://interactions','交互设备与场景','设备、模板及已保存的状态',async uri=>json(uri,inventory((await store.view()).project)))
-  resource('summary', 'roomcanvas://summary', '全屋摘要', '与 rc_get_summary 相同', async uri => json(uri, summarize(await store.view(), { readOnly: Boolean(example) })))
-  resource('room', new ResourceTemplate('roomcanvas://rooms/{id}', {
-    list: async () => ({ resources: (await store.view()).project.rooms.map(r => ({ uri: 'roomcanvas://rooms/' + r.id, name: r.name, mimeType: 'application/json' })) })
+  resource('project', 'villa-canvas://project', '完整项目', '当前项目 JSON，含 A/B 两案', async uri => json(uri, (await store.view()).full))
+  resource('interactions','villa-canvas://interactions','交互设备与场景','设备、模板及已保存的状态',async uri=>json(uri,inventory((await store.view()).project)))
+  resource('summary', 'villa-canvas://summary', '全屋摘要', '与 rc_get_summary 相同', async uri => json(uri, summarize(await store.view(), { readOnly: Boolean(example) })))
+  resource('room', new ResourceTemplate('villa-canvas://rooms/{id}', {
+    list: async () => ({ resources: (await store.view()).project.rooms.map(r => ({ uri: 'villa-canvas://rooms/' + r.id, name: r.name, mimeType: 'application/json' })) })
   }), '房间详情', '与 rc_get_room_detail 相同', async (uri, { id }) => json(uri, describeRoom((await store.view()).project, String(id))))
   for (const [name, file, title] of [['data', 'DATA.md', '数据协议'], ['architecture', 'ARCHITECTURE.md', '架构说明']]) {
-    resource('docs-' + name, 'roomcanvas://docs/' + name, title, '仓库文档 docs/' + file,
+    resource('docs-' + name, 'villa-canvas://docs/' + name, title, '仓库文档 docs/' + file,
       async uri => ({ contents: [{ uri: uri.href, mimeType: 'text/markdown', text: await readFile(path.join(repo, 'docs', file), 'utf8') }] }), 'text/markdown')
   }
-  resource('docs-photoreal', 'roomcanvas://docs/photoreal', '照片级做法', '仓库文档 skills/photoreal/SKILL.md',
+  resource('docs-photoreal', 'villa-canvas://docs/photoreal', '照片级做法', '仓库文档 skills/photoreal/SKILL.md',
     async uri => ({ contents: [{ uri: uri.href, mimeType: 'text/markdown', text: await readFile(path.join(repo, 'skills', 'photoreal', 'SKILL.md'), 'utf8') }] }), 'text/markdown')
   return { server, store }
 }

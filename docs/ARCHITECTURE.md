@@ -124,7 +124,7 @@ A、B 两个方案是两份完整的项目数据，保存时非当前方案放�
 | `rc_blender_and_render` | Blender 建模、GLB 导出与渲染任务 |
 | `rc_manage_snapshots` | 方案库、撤销与历史备份恢复 |
 
-只读资源有 `roomcanvas://project`、`roomcanvas://summary`、`roomcanvas://rooms/{id}`、`roomcanvas://docs/data` 和 `roomcanvas://docs/architecture`。
+只读资源有 `villa-canvas://project`、`villa-canvas://summary`、`villa-canvas://rooms/{id}`、`villa-canvas://docs/data` 和 `villa-canvas://docs/architecture`。
 
 编辑类工具用 `action` 选择动作，每个动作声明必填与可选参数，拼错或不适用的参数会报错。多数编辑动作支持 `dryRun` 预演，以及用 `scheme` 指定 A 或 B 方案。返回的 `newRisks` 列出本次修改新增的风险。
 
@@ -152,7 +152,7 @@ Antigravity（`~/.gemini/antigravity/mcp_config.json`）、Cursor（`~/.cursor/m
 ```json
 {
   "mcpServers": {
-    "room-canvas": {
+    "villa-canvas": {
       "command": "node",
       "args": ["/absolute/path/to/villa-canvas/mcp/server.mjs"]
     }
@@ -163,7 +163,7 @@ Antigravity（`~/.gemini/antigravity/mcp_config.json`）、Cursor（`~/.cursor/m
 Codex（`~/.codex/config.toml`）：
 
 ```toml
-[mcp_servers.room-canvas]
+[mcp_servers.villa-canvas]
 command = "node"
 args = ["/absolute/path/to/villa-canvas/mcp/server.mjs"]
 tool_timeout_sec = 180
@@ -172,7 +172,7 @@ tool_timeout_sec = 180
 Claude Code：
 
 ```sh
-claude mcp add room-canvas -- node /absolute/path/to/villa-canvas/mcp/server.mjs
+claude mcp add villa-canvas -- node /absolute/path/to/villa-canvas/mcp/server.mjs
 ```
 
 直接登记 `node` 命令。`npm run mcp` 会在标准输出打印脚本信息，只适合手动启动检查；必须经 npm 启动时使用 `npm run --silent mcp`。

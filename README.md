@@ -95,14 +95,16 @@ npm start
 
 ## 接入 AI 智能体（MCP）
 
-仓库自带本地 MCP Server，通过标准 stdio 协议提供 20 个工具和只读资源，支持 MCP 的智能体可以直接读取、修改、体检和出图。先执行 `npm ci --ignore-scripts`，再把下面的命令登记到客户端，路径换成仓库的绝对路径。
+MCP 服务名和客户端注册名均为 `villa-canvas`，只读资源使用 `villa-canvas://` 前缀。升级已有配置时，请更新注册名和收藏的资源地址，然后重新连接。工具名仍使用 `rc_` 前缀。
+
+仓库自带本地 MCP Server，通过标准 stdio 协议提供 21 个工具和只读资源，支持 MCP 的智能体可以直接读取、修改、体检和出图。先执行 `npm ci --ignore-scripts`，再把下面的命令登记到客户端，路径换成仓库的绝对路径。
 
 ```sh
 # Claude Code
-claude mcp add room-canvas -- node /absolute/path/to/villa-canvas/mcp/server.mjs
+claude mcp add villa-canvas -- node /absolute/path/to/villa-canvas/mcp/server.mjs
 
 # Codex
-codex mcp add room-canvas -- node /absolute/path/to/villa-canvas/mcp/server.mjs
+codex mcp add villa-canvas -- node /absolute/path/to/villa-canvas/mcp/server.mjs
 ```
 
 Antigravity、Cursor 与 Claude Desktop 使用 JSON 配置，文件位置见[架构说明](docs/ARCHITECTURE.md#接入配置)。
@@ -110,7 +112,7 @@ Antigravity、Cursor 与 Claude Desktop 使用 JSON 配置，文件位置见[架
 ```json
 {
   "mcpServers": {
-    "room-canvas": {
+    "villa-canvas": {
       "command": "node",
       "args": ["/absolute/path/to/villa-canvas/mcp/server.mjs"]
     }
@@ -150,7 +152,7 @@ Antigravity、Cursor 与 Claude Desktop 使用 JSON 配置，文件位置见[架
 | `rc_control_devices` | `commands` 按 ID 批量控制，任意一项失败则整批不写。定制柜使用 `open` |
 | `rc_set_experience` | `scene` 切换全屋或房间场景，`room` 调环境，`door` 调门，`options` 设置昼夜、样件、小地图和自动导览 |
 
-只读资源 `roomcanvas://interactions` 提供当前方案的设备清单。以下为三次独立工具调用，示例假设工程里已有两台对应 ID 的电视。
+只读资源 `villa-canvas://interactions` 提供当前方案的设备清单。以下为三次独立工具调用，示例假设工程里已有两台对应 ID 的电视。
 
 ```json
 [

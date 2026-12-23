@@ -21,7 +21,7 @@ async function directory(path){
 }
 export async function withFlow(run){
   const binary=process.env.RC_GFLOW_MCP||join(homedir(),'.local','bin','gflow')
-  const client=new Client({name:'room-canvas',version:'1.0.0'})
+  const client=new Client({name:'villa-canvas',version:'1.0.0'})
   const args=['mcp','run']
   if(process.env.RC_GFLOW_NO_SPEND==='1')args.push('--no-spend')
   const transport=new StdioClientTransport({command:binary,args,stderr:'ignore'})
