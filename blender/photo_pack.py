@@ -1,5 +1,5 @@
 """照片级漫游 4/4：GLB 量化瘦身，光照贴图/全景转 RGB9E5（带 mip，gzip），生成 AgX 调色 LUT。参数：输出目录 A B C 的贴图尺寸"""
-import sys,os,json,struct,gzip,numpy as np,cv2; sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); from photo_grade import load,proc; from photo_zone import *; FC=C
+import sys,os,json,struct,gzip,shutil,numpy as np,cv2; sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); from photo_grade import load,proc; from photo_zone import *; FC=C
 OUT=sys.argv[1]; SZ=dict(zip('ABC',map(int,sys.argv[2:5]))); os.makedirs(OUT,exist_ok=True); W=SD+'web/'
 DT={5120:np.int8,5121:np.uint8,5122:np.int16,5123:np.uint16,5125:np.uint32,5126:np.float32}; NC={'SCALAR':1,'VEC2':2,'VEC3':3,'VEC4':4}
 def glb(g):
@@ -21,6 +21,7 @@ def glb(g):
                 if k=='POSITION': T[k]=put(x.astype(np.float32),34962,componentType=5126,type='VEC3',min=x.min(0).tolist(),max=x.max(0).tolist())
                 elif k=='NORMAL': T[k]=put(np.c_[np.round(x*127),np.zeros(len(x))].astype(np.int8),34962,componentType=5120,normalized=True,type='VEC3')
                 elif k in('_LIGHT','_LAMP'): T[k]=put(np.c_[np.round((np.clip(x,0,20)/20)**(1/3)*65535),np.zeros(len(x))].astype(np.uint16),34962,componentType=5123,normalized=True,type='VEC4')
+                elif k=='_VID': T[k]=put(x.astype(np.float32).ravel(),34962,componentType=5126,type='SCALAR')
                 elif k=='_COL':
                     x=x.astype(np.float32)/(65535 if x.dtype==np.uint16 else 255 if x.dtype==np.uint8 else 1); y=np.ones((len(x),4)); y[:,:3]=x[:,:3]
                     if y.min()<.999: T['COLOR_0']=put(np.round(np.sqrt(np.clip(y,0,1))*255).astype(np.uint8),34962,componentType=5121,normalized=True,type='VEC4')
@@ -43,7 +44,22 @@ def tex(name,x,mips=True):
     return dict(file=SET+'_'+name+'.bin',w=w,h=h,levels=len(parts))
 INFO=json.load(open(W+'info.json')); T={}
 if '--only' in sys.argv: [glb(g) for g in sys.argv[sys.argv.index('--only')+1:]]; sys.exit()
-SPLIT='--split' in sys.argv; Y='S' if SPLIT else ''      # 日光、灯光各一份，网页相加
+LIVE=os.path.exists(f'{SD}A'+f'K_{SZ["A"]}_dn.exr')      # 天光、各方向反弹光、灯光分开，直射阳光由网页实时计算
+SPLIT='--split' in sys.argv; Y='K' if LIVE else 'S' if SPLIT else ''; LZ=dict(SZ,C=SZ['C']//2)
+def stack(name,layers,w):      # 多张同尺寸图叠成一个文件，没有 mip
+    with gzip.open(f'{OUT}/{SET}_{name}.bin','wb',4) as f:
+        for x in layers: f.write(e9(x).tobytes())
+    return dict(file=SET+'_'+name+'.bin',w=w,h=x.shape[0],layers=len(layers))
+def suns(e):
+    K=range(len(SUNS)); e['suns']=[list(x) for x in SUNS]; e['home']=dict(at=list(SUN),color=[1,.80,.58],strength=15)
+    for g in 'ABC':
+        p=[f'{SD}{g}N{i:02}_{SZ[g]//4}_dn.exr' for i in K]
+        if os.path.exists(p[0]): e['tex']['sun_'+g]=stack('sun_'+g,[load(q) for q in p],SZ[g]//4)
+    for g in('Vi','Vo'):
+        if os.path.exists(f'{SD}{g}N.npy'):
+            X=np.load(f'{SD}{g}N.npy').astype(np.float32); w=2048; h=-(-X.shape[1]//w); e['tex']['sun_'+g]=stack('sun_'+g,[np.pad(x,((0,w*h-len(x)),(0,0))).reshape(h,w,3) for x in X],w)
+    for n in PR: e['tex'][n+'_sun']=stack(n+'_sun',[np.roll(x,-x.shape[1]//4,1)[::-1].copy() for x in (np.clip(load(f'{SD}{n}N{i:02}.exr'),0,60) for i in K)],load(f'{SD}{n}N00.exr').shape[1])
+    shutil.copy2(W+'S.glb',f'{OUT}/{SET}_S.glb'); e['cast']=True
 def lamps(e):      # 灯光贴图（分辨率减半）、反射探针，以及烘焙时各房间的灯光设置：网页据此折算调灯倍数
     for g,s_ in SZ.items():
         p=f'{SD}{g}L_{s_//2}_dn.exr'
@@ -56,7 +72,7 @@ if '--maps' not in sys.argv:
     for g in ('A','B','C','G','Vi','Vo'):
         if os.path.exists(W+g+'.glb'): glb(g)
 for g,s in SZ.items():
-    p=f'{SD}{g}{Y}_{s}_dn.exr'
+    p=f'{SD}{g}{Y}_{LZ[g] if LIVE else s}_dn.exr'
     if os.path.exists(p): T[g]=tex('lm_'+g,load(p))
 N=64
 PR=list(FC.get('probes') or [f'probe_{k}' for k in range(len(FC['rooms']))])
@@ -74,13 +90,14 @@ if True:
             ax=i%2; lo,hi=sorted((r[1-ax],r[3-ax])); sg=-1 if i<2 else 1
             near=any(s is not r and min(hi,s[3-ax])-max(lo,s[1-ax])>.1 and s[ax]<r[i]+sg*.15<s[ax+2] for s in FC['rooms'].values()); o.append(r[i]-sg*.05 if near else r[i]+sg*.06)
         return o
-    R=FC['rooms']; prb=[dict(tex=f'probe_{k}',at=q(*r[7],r[4]+1.5),box=[q(r[0],r[3],r[4]),q(r[2],r[1],r[4]+r[5])],area=[q(e[0],e[3],r[4]-.2),q(e[2],e[1],r[4]+r[5]+.2)],soft=.06) for k,r in enumerate(R.values()) for e in [edge(r)]]
-    MR=FC.get('mirror',{}); rooms={n:dict(exposure=r[6],**({'mirror':[r[4],MR[n]]} if n in MR else {})) for n,r in R.items()}
+    OPEN=FC.get('open',[]); R=FC['rooms']; prb=[dict(tex=f'probe_{k}',at=q(*r[7],r[4]+1.5),box=[[0,0,0],[0,0,0]] if n in OPEN else [q(r[0],r[3],r[4]),q(r[2],r[1],r[4]+r[5])],area=[q(e[0],e[3],r[4]-.2),q(e[2],e[1],r[4]+r[5]+.2)],soft=.06) for k,(n,r) in enumerate(R.items()) for e in [edge(r)]]
+    MR=FC.get('mirror',{}); rooms={n:dict(exposure=r[6],**({'open':True} if n in OPEN else {}),**({'mirror':[r[4],MR[n]]} if n in MR else {})) for n,r in R.items()}
 H=FC.get('hall')
 if H:      # 长条大厅用两个探针，沿进深方向柔和过渡：小房间在前，大厅的两个在后
     n,s_=H['probes']; a,w=H['split']; at=lambda k:q(*FC['probes'][k]); prb=prb[:len(FC['probes'])-2]+[dict(tex=n,at=at(n),box=H['box'],area=[[-99,-99,-99],[99,99,a]],soft=w),dict(tex=s_,at=at(s_),box=H['box'],area=[[-9,-9,-9],[99,99,99]],soft=.1)]
 entry=dict(id=SET,rooms=rooms,tex=T,lm={g:INFO[g]['lm'] for g in 'ABC' if g in INFO},groups=[g for g in ('A','B','G','Vi','C','Vo') if g in INFO],probes=prb)
 if SPLIT: lamps(entry)
+if LIVE: suns(entry)
 mf=OUT+'/manifest.json'; J=json.load(open(mf)) if os.path.exists(mf) else {}
 if J.get('version')!=2: J=dict(version=2,lut=dict(file='lut.bin',n=N),sets=[])
 J['sets']=[s for s in J['sets'] if s['id']!=SET]+[entry]; json.dump(J,open(mf+'.tmp','w')); os.replace(mf+'.tmp',mf); print('## 清单',[s['id'] for s in J['sets']],{k:v['w'] for k,v in T.items()})

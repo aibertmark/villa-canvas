@@ -124,6 +124,18 @@ test('没有个人项目时读取示例，首次写入才创建 private/project.
   assert.equal((await call('rc_get_summary')).source, 'private')
 })
 
+test('set_project 按城市名填写日照位置，朝向可单独修改', async t => {
+  const root = await workspace(t)
+  const { call, fails } = await connect(t, { root })
+  const set = site => call('rc_batch_geometry', { action: 'set_project', site })
+  assert.deepEqual((await set({ place: '杭州', bearing: 12 })).site, { latitude: 30.27, longitude: 120.16, timezone: 8, place: '杭州', bearing: 12 })
+  assert.equal((await set({ bearing: 350 })).site.place, '杭州')
+  assert.deepEqual((await call('rc_get_summary')).site, (await disk(root)).site)
+  const empty = await workspace(t)
+  const other = await connect(t, { root: empty })
+  await other.fails('rc_batch_geometry', { action: 'set_project', site: { place: '某镇' } }, /latitude/)
+})
+
 test('写入事务：预演不落盘，校验失败不改字节也不产生备份，成功后保留旧版', async t => {
   const root = await workspace(t)
   const { call, fails } = await connect(t, { root })

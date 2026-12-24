@@ -1,9 +1,19 @@
 import {hingeAtEnd, opensOut} from './geometry.js'
 import {applianceModel,builtInMotion,builtInEffects,movers} from './appliances.js'
 import { immerse } from './immersive.js'
-import { archParts, facadeDefaults } from './facade.js'
+import { archParts, bend, facadeDefaults } from './facade.js'
 import { hiddenGap, slidingDoor } from './walk.js'
 export { archParts }
+
+/** 一段墙体：高度为 1 的盒体，由网格缩放到实际高度，剖切时只改缩放。quad 见 facade.js。 */
+function segment(u0, u1, y0, y1, thickness, quad) {
+  const geo = new THREE.BoxGeometry(u1 - u0, 1, thickness)
+  if (quad) {
+    bend(geo.attributes.position.array, [u0, u1, y0, y1, quad])
+    geo.computeVertexNormals()
+  }
+  return geo
+}
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import {fits,cameraSet} from './design.js'
 import {facadeSignature,walkSignature} from './geometry.js'
@@ -13,14 +23,14 @@ import {cabinetReview} from './review.js'
 import {modelMaterials} from './models.js'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 import {ambientPass,roomLighting,washMesh} from './lighting.js'
-import {photoManifest,photoWalk,roomBalance} from './photo-walk.js'
+import {photoManifest,photoStudy,photoWalk,roomBalance} from './photo-walk.js'
 import * as THREE from 'three'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { furnish } from './furnish.js'
 import { largestInscribedRect, openingSill, pointInPolygon, roomBounds, roomCentroid, roomContour, roomElevation, roomLevel, roomWalls } from './geometry.js'
 import { FINISH_SURFACES } from './rules.js'
-import { createDaylight, createRoomLabel, createRouteLayer, framing, pinLabel, releaseScene } from './stage.js'
+import { aimSun, createDaylight, createRoomLabel, createRouteLayer, framing, pinLabel, releaseScene } from './stage.js'
 import { createSurfaces } from './surfaces.js'
 import { createEased, createGestures, createViewCameras } from './view.js'
 
@@ -412,14 +422,14 @@ function buildRoom(data, surfaces, palette, roomItems, loadModel, onDynamicMesh,
     const theta = Math.atan2(uz, ux)
     const front = nz < -0.5
 
-    function wallBox(mat, u0, u1, y0, y1, thickness, offsetFromOuter, sectional = true, isGlass = false) {
+    function wallBox(mat, u0, u1, y0, y1, thickness, offsetFromOuter, sectional = true, isGlass = false, quad) {
       const segW = u1 - u0
       const segH = y1 - y0
       if (segW <= 1e-4 || segH <= 1e-4) return null
       const um = (u0 + u1) / 2
       const cx = (wall.a[0] - bounds.x) + ux * um + nx * offsetFromOuter
       const cz = (wall.a[1] - bounds.z) + uz * um + nz * offsetFromOuter
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(segW, 1, thickness), mat)
+      const mesh = new THREE.Mesh(segment(u0, u1, y0, y1, thickness, quad), mat)
       mesh.position.set(cx, y0 + segH / 2, cz)
       mesh.rotation.y = -theta
       mesh.scale.y = segH
@@ -478,8 +488,8 @@ function buildRoom(data, surfaces, palette, roomItems, loadModel, onDynamicMesh,
       const fy0 = sill + (sill > 1e-4 ? 0.0015 : 0), fy1 = top - 0.0015
       const arch = o.top === 'arch' && o.kind !== 'archway' ? archParts(f0, f1, fy1, bar) : null
       if (arch) {
-        for (const [a, b, y0, y1] of arch.fill) wallBox(wMat, a, b, y0, y1, t, t / 2)
-        for (const [a, b, y0, y1] of arch.frame) wallBox(palette.frame, a, b, y0, y1, frameThick, t / 2)
+        for (const [a, b, y0, y1, quad] of arch.fill) wallBox(wMat, a, b, y0, y1, t, t / 2, true, false, quad)
+        for (const [a, b, y0, y1, quad] of arch.frame) wallBox(palette.frame, a, b, y0, y1, frameThick, t / 2, true, false, quad)
       }
       const side = arch ? arch.spring : fy1 - bar
       if (o.kind === 'window') {
@@ -514,7 +524,7 @@ function buildRoom(data, surfaces, palette, roomItems, loadModel, onDynamicMesh,
   // 外立面：涂料面层、勒脚、门窗套与椽头，贴在外墙外皮，随墙体剖切。
   if (palette.facade) for (const b of data._facade || []) {
     const w = walls[b.wall], [ux, uz] = w.dir, [nx, nz] = w.inward, um = (b.u0 + b.u1) / 2, segH = b.y1 - b.y0
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(b.u1 - b.u0, 1, b.th), palette.facade[b.material])
+    const mesh = new THREE.Mesh(segment(b.u0, b.u1, b.y0, b.y1, b.th, b.quad), palette.facade[b.material])
     mesh.position.set(w.a[0] - bounds.x + ux * um - nx * b.off, b.y0 + segH / 2, w.a[1] - bounds.z + uz * um - nz * b.off)
     mesh.rotation.y = -Math.atan2(uz, ux)
     mesh.scale.y = segH
@@ -664,7 +674,7 @@ function buildRoom(data, surfaces, palette, roomItems, loadModel, onDynamicMesh,
         : inFurniture(mesh) ? palette.clayItem : palette.clay
     for (const entry of meshes) entry[0].material = grey ? greyFor(entry[0]) : entry[1]
   }
-  return { data, bounds, elev, level, root, floor, materials, wallMaterials, meshes, sectionParts, shell, marker, center, section, setGrey }
+  return { data, bounds, elev, level, root, floor, ceiling, materials, wallMaterials, meshes, sectionParts, shell, marker, center, section, setGrey }
 }
 
 function createFootstepTexture() {
@@ -896,10 +906,10 @@ export function createScene(host, project, {
     }
     const meshes = []
     const sectionParts = []
-    const addSeg = (mMat, u0, u1, y0, y1, th, sectional = true, glassFlag = false) => {
+    const addSeg = (mMat, u0, u1, y0, y1, th, sectional = true, glassFlag = false, quad) => {
       const sw = u1 - u0, sh = y1 - y0
       if (sw <= 1e-4 || sh <= 1e-4) return null
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(sw, 1, th), mMat)
+      const mesh = new THREE.Mesh(segment(u0, u1, y0, y1, th, quad), mMat)
       if (mMat === mat && !isGlass) {
         const uv = mesh.geometry.attributes.uv
         for (let i = 0; i < uv.count; i++) uv.setXY(i, (u0 + uv.getX(i) * sw) / 2, (y0 + uv.getY(i) * sh) / 2)
@@ -944,8 +954,8 @@ export function createScene(host, project, {
       const fy0 = sill + (sill > 1e-4 ? 0.0015 : 0), fy1 = top - 0.0015
       const arch = o.top === 'arch' && o.kind !== 'archway' ? archParts(f0, f1, fy1, bar) : null
       if (arch) {
-        for (const [a, b, y0, y1] of arch.fill) addSeg(mat, a, b, y0, y1, effThick, true, isGlass)
-        for (const [a, b, y0, y1] of arch.frame) addSeg(palette.frame, a, b, y0, y1, frameThick, true, false)
+        for (const [a, b, y0, y1, quad] of arch.fill) addSeg(mat, a, b, y0, y1, effThick, true, isGlass, quad)
+        for (const [a, b, y0, y1, quad] of arch.frame) addSeg(palette.frame, a, b, y0, y1, frameThick, true, false, quad)
       }
       const side = arch ? arch.spring : fy1 - bar
       if (o.kind === 'window') {
@@ -1039,6 +1049,26 @@ export function createScene(host, project, {
   scene.add(...lightsAndGround)
   const skyTone = sky.color.clone()
   scene.background = new THREE.Color()
+  let sunLit = false
+  const awayCamera = new THREE.PerspectiveCamera(1, 1, 0.01, 0.02)
+  /** 日照模拟：对准太阳，并让天花参与遮挡。平时天花不投影，室内才有均匀的示意光。 */
+  function followSun(direction) {
+    aimSun(sun, stage, direction)
+    if (sunLit === Boolean(direction)) return
+    sunLit = Boolean(direction)
+    for (const r of rooms) r.ceiling.castShadow = sunLit
+  }
+  /** 剖切或隐藏楼层时，仍按完整的房子计算阴影。之后由调用处恢复剖切。 */
+  function castWholeHouse() {
+    for (const r of rooms) { r.root.visible = true; r.section(1, true) }
+    for (const w of customWalls) {
+      w.root.visible = true
+      for (const { mesh, y0, y1 } of w.sectionParts) { mesh.visible = true; mesh.scale.y = y1 - y0; mesh.position.y = (y0 + y1) / 2 }
+    }
+    awayCamera.position.set(center.x, minY + 1e4, center.z)
+    renderer.shadowMap.needsUpdate = true
+    renderer.render(scene, awayCamera)
+  }
 
   let state = { mode: 'real', lighting: 'day', finishes: {}, reduced: false, route: null, mepRoom: null, room: null, level: null, dragItems: false }
   let started = false
@@ -1569,7 +1599,7 @@ export function createScene(host, project, {
 
   let post=null,aoFailed=false
   // The baked picture replaces the live one while its floor matches the design and nothing is being edited.
-  let photo=null,photoInfo=null,photoWait=null,photoVersion
+  let photo=null,photoInfo=null,photoWait=null,photoVersion,photoShown=false
   const paper=new THREE.Color()
   function drawPhoto(topLevel) {
     const fresh=state.photo
@@ -1583,7 +1613,7 @@ export function createScene(host, project, {
     const host=active||rooms.find(r=>r.level===topLevel&&fresh.has(r.data.id)&&photoInfo.sets.some(s=>r.data.id in s.rooms))
     const id=host?.data.id
     photo??=photoWalk({renderer,info:photoInfo,failed(err){if(!disposed){console.error(err);redraw()}}})
-    if(!id||!fresh.has(id)||!photo.covers(id)||(state.lighting==='night'&&!photo.dims(id))) return false
+    if(!id||!fresh.has(id)||!photo.covers(id)||(state.sunlight?!photo.follows(id):state.lighting==='night'&&!photo.dims(id))) return false
     const usable=photo.ready(id),loading=photo.loading
     if(loading&&loading!==photoWait) {photoWait=loading;loading.then(redraw,redraw)}
     if(!usable) return false
@@ -1597,7 +1627,7 @@ export function createScene(host, project, {
     const under=show=>{
       const seen=[...rooms.map(r=>[r.root,r.level]),...customWalls.map(w=>[w.root,w.level])].map(([root,lv])=>[root,root.visible,lv])
       for(const [root,was,lv] of seen) root.visible=was&&lv<level
-      const dim=state.lighting==='night'?.08:1,lamps=[[sky,sky.intensity],[sun,sun.intensity]],env=scene.environmentIntensity
+      const dim=state.lighting==='night'&&!state.sunlight?.08:1,lamps=[[sky,sky.intensity],[sun,sun.intensity]],env=scene.environmentIntensity
       for(const [l,v] of lamps) l.intensity=v*dim
       scene.environmentIntensity=env*dim
       show()
@@ -1606,8 +1636,8 @@ export function createScene(host, project, {
       for(const [root,was] of seen) root.visible=was
     }
     const light=id=>roomBalance({down:1,cove:1,main:1,...photo.bakedAt(id),k:(photo.bakedAt(id)?.k||3000)*(state.kelvin||3000)/3000},{down:1,cove:1,main:1,k:3000,...photo.bakedAt(id)},{kelvinToColor})
-    if(photo.draw(camera,id,{scene,movers,light:{night:state.lighting==='night',room:light},
-      above:cuts.length?{cuts,under,background:paper.copy(scene.background).multiplyScalar(state.lighting==='night'?.12:1.15)}:null})) redraw()
+    if(photo.draw(camera,id,{scene,movers,light:{night:state.lighting==='night',room:light,sun:photoStudy(state.sunlight)},
+      above:cuts.length?{cuts,under,background:paper.copy(scene.background).multiplyScalar(state.lighting==='night'&&!state.sunlight?.12:1.15)}:null})) redraw()
     return true
   }
   function toggleCabinet(id,focus=false) {
@@ -1685,7 +1715,8 @@ export function createScene(host, project, {
     sky.intensity = lerp(1.05, lerp(2.18, 1.82, warmFactor), light)
     sun.color.lerpColors(tones.dusk, sunDay, light)
     sun.intensity = lerp(1.4, lerp(1.98, 1.80, warmFactor), light)
-    for(const r of rooms) r.lightRig(r===active && travel>.94 && state.mode==='real' && !state.route,lampCol,light)
+    const study = state.sunlight, glow = study ? study.dark * 100 : 0
+    for(const r of rooms) r.lightRig(r===active && travel>.94 && state.mode==='real' && !state.route,lampCol,study?study.day:light,study?{down:glow,cove:glow,main:glow,beam:0}:undefined)
     lamp.color.copy(lampColor)
     lamp.intensity = 0
     if (active) {
@@ -1705,6 +1736,16 @@ export function createScene(host, project, {
     } else {
       sky.color.copy(skyTone)
     }
+    followSun(study?.direction)
+    if (!study) return
+    scene.background.set(study.backdrop)
+    exterior?.set(0, 1)
+    if (envRT) scene.environmentIntensity = 0.05 + 0.27 * study.day
+    sky.color.copy(skyTone)
+    sky.intensity = 0.14 + 1.0 * study.day
+    sun.color.set(study.sun)
+    sun.intensity = 4.2 * study.direct
+    lamp.intensity = active ? 2.6 * study.dark * smoothstep(travel, 0.45, 1) : 0
   }
 
   function drawFrame(now) {
@@ -1798,6 +1839,9 @@ export function createScene(host, project, {
     const blending = surfaces.advance(now, state.reduced)
     syncCameras()
     lightInterior()
+    renderer.shadowMap.autoUpdate = !state.sunlight
+    // Inside a room the photo casts its own shadows.
+    if (state.sunlight && !(active && photoShown)) castWholeHouse()
     const topLevel = state.level != null ? state.level : Math.max(...rooms.map(r => r.level))
     for (const room of rooms) {
       const visibleFloor = active ? true : (state.level == null || room.level <= state.level)
@@ -1856,7 +1900,8 @@ export function createScene(host, project, {
       p.el.style.display = ''
     }
     animateCabinets(now)
-    if(drawPhoto(topLevel)) { /* drawn */ }
+    photoShown=drawPhoto(topLevel)
+    if(photoShown) { /* drawn */ }
     else if(state.ao && camera.isPerspectiveCamera && travel>.98 && state.mode==='real' && !state.route && !aoFailed && renderer.extensions.has('EXT_color_buffer_float')) {
       try {
         post??=ambientPass(renderer,scene,camera)
@@ -2260,7 +2305,7 @@ export function createScene(host, project, {
     return hostRoom.data.id
   }
 
-  function startExperience(id,scheme,commit,quality) {
+  function startExperience(id,scheme,commit,quality,sunlight) {
     if(closeTour||disposed) return
     // The walk loads its own copy; keep one in memory at a time.
     photo?.dispose();photo=null;photoWait=null
@@ -2274,13 +2319,14 @@ export function createScene(host, project, {
         p.mesh.visible=true;p.mesh.position.y=(p.y1+p.y0)/2;p.mesh.scale.y=p.y1-p.y0
       }
     }
-    const finish=()=>{closeTour=null;fitCanvas();redraw()}
+    if(state.sunlight) sun.color.copy(tones.noon)
+    const finish=()=>{closeTour=null;state={...state,sunlight:sunlight?.value()||null};fitCanvas();redraw()}
     try {
       closeTour=immerse({p:project,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,kelvinToColor,itemHolders,toggleCabinet,animateCabinets,finish,
         initial:{scheme,commit,quality,walkMaps:(source.render?.walkMaps||[]).filter(entry=>{
           const room=source.rooms.find(r=>r.id===entry.room)
           return room && walkSignature(source,room,entry.bakeSize)===entry.signature
-        }),night:state.lighting==='night',kelvin:state.kelvin}})
+        }),night:state.lighting==='night',kelvin:state.kelvin,sunlight,followSun}})
     } catch(err) {finish();onNotice?.(err.message);console.error(err)}
   }
   return { startExperience, update, toggleCabinet, registerMaterial, updateItemTransform, captureCamera, jumpToCamera, setWalkKey, stepFloor, stepRoom, snapshot, dispose }

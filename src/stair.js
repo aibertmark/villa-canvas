@@ -1,4 +1,4 @@
-import { contourBounds, formatLevel, holesFit, pointInPolygon, polygonsOverlap, roomBounds, roomContour, roomElevation, roomLevel } from './geometry.js'
+import { contourBounds, formatLevel, holesFit, pointInPolygon, polygonsOverlap, roomBounds, roomContour, roomElevation, roomLevel, roomWalls } from './geometry.js'
 
 // 贯通各层的弧梯与电梯。梯井为矩形，踏步绕电梯呈扇形，facing 为出入口朝向。
 // 每层从出入口的一侧上楼，绕电梯背面转半圈，从上一层的另一侧到达。stairDirection 决定哪一侧上楼。
@@ -71,7 +71,20 @@ export function stairCore(project) {
     const room = project.rooms.find(r => r.id === f.room)
     return !containsWell(room, rect) || !pointInPolygon(x, z, roomContour(room))
   }) && containsWell(project.rooms.find(r => r.id === floors[index].room), rect)
-  return { walled, round, rect, center: [cx, cz], facing, upSide: sideOf(-dir), dir, edge, depth, half, local, rElev, rIn, floors, flights, at, reach, samples,
+  /** 顶层梯口一侧（v 的正负）若紧挨着一面墙，返回墙面到梯井边的距离，否则为 null。露台无洞口的边是栏杆，不算墙。 */
+  const wallBeside = sign => {
+    const { level } = floors.at(-1), a = local(edge - depth, sign * half), b = local(edge, sign * half), beyond = local(0, sign * (half + 1))
+    const axis = Math.abs(a[0] - b[0]) < 1e-6 ? 0 : 1, away = Math.sign(beyond[axis] - a[axis]), u = 1 - axis
+    const [lo, hi] = [a[u], b[u]].sort((p, q) => p - q)
+    const gaps = project.rooms.filter(r => roomLevel(r) === level).flatMap(r => roomWalls(r).filter(w =>
+      Math.abs(w.dir[axis]) < 1e-6 && !r.openWalls?.includes(w.index) && (r.kind !== 'terrace' || r.openings?.some(o => o.wall === w.index)) &&
+      Math.min(w.a[u], w.b[u]) <= lo + .15 && Math.max(w.a[u], w.b[u]) >= hi - .15).map(w => (w.a[axis] - a[axis]) * away))
+    const gap = Math.min(...gaps.filter(g => g > -1e-6))
+    const strip = local(edge - depth / 2, sign * (half + gap / 2))
+    // 墙与梯井之间若是房间，人会走到梯口边，仍要护栏。
+    return gap < .5 && !(gap > .01 && project.rooms.some(r => roomLevel(r) === level && pointInPolygon(...strip, roomContour(r)))) ? gap : null
+  }
+  return { walled, wallBeside, round, rect, center: [cx, cz], facing, upSide: sideOf(-dir), dir, edge, depth, half, local, rElev, rIn, floors, flights, at, reach, samples,
     style: { stair: layout.stairStyle || 'curved_smooth', elevator: layout.elevatorStyle || 'bronze-cylinder', rail: layout.railStyle || 'glass_bronze', tread: layout.stairTread || 'wood', led: layout.ledTreads !== false } }
 }
 
@@ -210,7 +223,21 @@ export function stairParts(core) {
     }
     if (index) {
       const on = (u, v) => { const [x, z] = local(u, v); return [x, floor.elev, z] }
-      guard([on(edge - depth, dir * half), on(edge, dir * half)])
+      const gap = flight ? null : core.wallBeside(dir)
+      if (gap === null) guard([on(edge - depth, dir * half), on(edge, dir * half)])
+      else {
+        // 梯口紧靠墙：扶手装在墙上，梯井与墙之间的窄缝补成楼面。
+        const v = dir * (half + gap - .075), line = [on(edge - depth + .06, v), on(edge, v)], face = dir * (half + gap)
+        rail(line)
+        const n = Math.max(1, Math.round((depth - .3) / .8))
+        for (let i = 0; i <= n; i++) { const u = edge - depth + .2 + (depth - .3) * i / n; ribbon(metal, [on(u, v), on(u, face)], .016, railHeight - .085, railHeight - .06) }
+        if (gap > .01) {
+          const corner = (u, w, drop) => { const [x, y, z] = on(u, w); return [x, y - drop, z] }, sides = [half * dir, face], ends = [edge - depth, edge]
+          quad(style.tread, ...[[0, 0], [1, 0], [1, 1], [0, 1]].map(([i, j]) => corner(ends[i], sides[j], 0)))
+          quad(style.tread, ...[[0, 0], [1, 0], [1, 1], [0, 1]].map(([i, j]) => corner(ends[i], sides[j], .2)))
+          quad('plaster', corner(ends[0], sides[0], 0), corner(ends[1], sides[0], 0), corner(ends[1], sides[0], .2), corner(ends[0], sides[0], .2))
+        }
+      }
       // No flight leaves the top floor, so its up side needs a guard as well.
       if (!flight) guard([on(edge, -dir * half), on(edge, -dir * Math.sqrt(Math.max(0, rElev ** 2 - edge ** 2)))])
     }

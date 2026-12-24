@@ -70,6 +70,29 @@ test('每级踏步都有藏光，靠墙段装扶手支架，临空段用护栏',
   assert.equal(core.walled(0, [(rect.x0 + rect.x1) / 2, rect.z0 - .3]), false)
 })
 
+test('顶层梯口紧靠墙时扶手上墙并补平窄缝，露台栏杆边仍用玻璃护栏', () => {
+  const terrace = openings => {
+    const project = house()
+    project.rooms.push({ ...project.rooms[3], id: 'deck', name: 'deck', kind: 'terrace', x: 0, z: 6.5, width: 2, depth: 2, openings })
+    project.rooms[3] = { ...project.rooms[3], x: 2, width: 4 }
+    return project
+  }
+  const window = [{ id: 'w', kind: 'window', wall: 0, offset: .5, width: 1, height: 1.2, sill: .9 }]
+  // 梯口南侧（z = 6.2）的构件顶点。
+  const beside = (project, material, z0, z1) => {
+    const p = stairParts(stairCore(project)).at(-1).parts.find(q => q.material === material)?.positions || []
+    return p.filter((_, i) => i % 3 === 0).map((x, i) => [x, p[i * 3 + 1], p[i * 3 + 2]]).filter(v => v[0] < 1.6 && v[2] > z0 && v[2] < z1)
+  }
+  assert.equal(stairCore(terrace([])).wallBeside(1), null)
+  assert.ok(beside(terrace([]), 'glass', 6.1, 6.3).length)
+  const walled = terrace(window)
+  assert.ok(Math.abs(stairCore(walled).wallBeside(1) - .3) < 1e-9)
+  assert.equal(beside(walled, 'glass', 6.1, 6.3).length, 0)
+  assert.ok(beside(walled, 'metal', 6.35, 6.51).length)
+  const floor = beside(walled, 'wood', 6.19, 6.51).filter(v => Math.abs(v[1] - 6.6) < 1e-9).map(v => v[2])
+  assert.ok(Math.min(...floor) < 6.21 && Math.max(...floor) > 6.49)
+})
+
 test('平面标注：中间层北上南下，镜像后互换，首末层只有单向', () => {
   const project = house()
   const labels = level => stairPlan(stairCore(project), level).labels.map(l => [l.text, l.to, l.at[1] < 4.6 ? '北' : '南'])

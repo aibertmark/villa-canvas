@@ -89,6 +89,7 @@ export function summarize({ design, project, scheme, source, revision }, { level
       }
     }),
     stair: describeStair(project),
+    site: project.site || null,
     facade: describeFacade(project),
     partitions: (project.walls || []).filter(w => level == null || roomLevel(w) === level)
       .map(w => ({ id: w.id, name: w.name, type: w.arc ? 'arc' : 'straight', material: w.material, length: round(partitionLength(w)), level: roomLevel(w), openings: (w.openings || []).length })),

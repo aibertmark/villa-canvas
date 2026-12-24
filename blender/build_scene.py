@@ -602,18 +602,35 @@ def build_mesh_parts(named_parts, wood, palette, collection):
             link_obj(bpy.data.objects.new(mesh.name, mesh), collection)
 
 
-def arch_parts(u0, u1, top, bar, n=18):
-    """半圆拱顶：返回拱脚标高、拱上补墙条与沿弧门框条，与浏览器 archParts 一致。"""
+def arch_parts(u0, u1, top, bar, n=32):
+    """半圆拱顶：返回拱脚标高、拱上补墙与沿弧门框条，与浏览器 archParts 一致。每段为 (u0, u1, y0, y1, 四角)。"""
     r, c = (u1 - u0) * 0.5, (u0 + u1) * 0.5
     spring = top - r
-    arc = lambda x: spring + math.sqrt(max(0.0, r * r - (x - c) ** 2))
+
+    def at(i, k):
+        a = math.pi * (1 - i / n)
+        return c + k * math.cos(a), spring + k * math.sin(a)
+
+    def part(*quad):
+        us, ys = [q[0] for q in quad], [q[1] for q in quad]
+        return min(us), max(us), min(ys), max(ys), quad
+
     fill, frame = [], []
     for i in range(n):
-        a, b = u0 + (u1 - u0) * i / n, u0 + (u1 - u0) * (i + 1) / n
-        y = arc((a + b) * 0.5)
-        fill.append((a, b, min(arc(a), arc(b)), top))
-        frame.append((a, b, y - bar, y))
+        a, b = at(i, r), at(i + 1, r)
+        fill.append(part(a, b, (b[0], top), (a[0], top)))
+        frame.append(part(at(i, r - bar), at(i + 1, r - bar), b, a))
     return spring, fill, frame
+
+
+def bend_box(obj, u0, u1, y0, y1, quad):
+    """把盒体的四条边移到四角位置：左下、右下、右上、左上。"""
+    if obj is None or not quad:
+        return
+    for v in obj.data.vertices:
+        u, y = quad[int(v.co.x > 0)] if v.co.z < 0 else quad[2 if v.co.x > 0 else 3]
+        v.co.x, v.co.z = u - (u0 + u1) * 0.5, y - (y0 + y1) * 0.5
+    obj.data.update()
 
 
 def door_leaves(o, u0, u1, y0, y1):
@@ -682,8 +699,9 @@ def build_facade(room, fmats, collection):
         (ax, az), (ux, uz), (nx, nz) = w["a"], w["dir"], w["inward"]
         um = (b["u0"] + b["u1"]) * 0.5
         wx, wz = ax + ux * um - nx * b["off"], az + uz * um - nz * b["off"]
-        create_box(f"RC_Facade_{room['id']}_{i}", wx, -wz, elev + (b["y0"] + b["y1"]) * 0.5, b["u1"] - b["u0"], b["th"], b["y1"] - b["y0"],
-                   math.atan2(-uz, ux), fmats[b["material"]], collection)
+        box = create_box(f"RC_Facade_{room['id']}_{i}", wx, -wz, elev + (b["y0"] + b["y1"]) * 0.5, b["u1"] - b["u0"], b["th"], b["y1"] - b["y0"],
+                         math.atan2(-uz, ux), fmats[b["material"]], collection)
+        bend_box(box, b["u0"], b["u1"], b["y0"], b["y1"], b.get("quad"))
     for part in room.get("_roof") or []:
         values = part["positions"]
         verts = [rc_to_bl(*values[i:i + 3]) for i in range(0, len(values), 3)]
@@ -727,7 +745,8 @@ def build_room_geometry(room, mats, palette, col_arch, col_openings):
     wall_count = 0
     opening_count = 0
     open_wall_set = set(room.get("openWalls") or [])
-    for wall in room_walls(room):
+    walls = room_walls(room)
+    for wall in walls:
         if wall["index"] in open_wall_set:
             continue
         ux, uz = wall["dir"]
@@ -758,6 +777,12 @@ def build_room_geometry(room, mats, palette, col_arch, col_openings):
         wf_id = (room.get("wallFinishes") or {}).get(str(widx))
         seg_wall_mat = mats.get(wf_id) if wf_id else wall_mat
         wall_openings = openings_by_wall.get(widx, [])
+        # 转角处两面墙的端头会完全重叠，光照算不准：这一段起点让出前一面墙的厚度。
+        prev = walls[(widx - 1) % len(walls)]
+        before = openings_by_wall.get(prev["index"], [])
+        joined = prev["index"] not in open_wall_set and ux * prev["inward"][0] + uz * prev["inward"][1] > 0.99
+        solid = all(float(o["offset"]) + float(o["width"]) <= prev["length"] - t for o in before) and not (is_terrace and room.get("_rail") == "iron")
+        inset = min(t, float(wall_openings[0]["offset"]) if wall_openings else length) if joined and solid else 0.0
         if is_terrace and not wall_openings and room.get("_rail") == "iron":
             # 露台铁艺栏杆：底座、竖向栅条与扶手。
             rail_h = min(h, 1.1)
@@ -777,7 +802,7 @@ def build_room_geometry(room, mats, palette, col_arch, col_openings):
             wall_count += 1
             continue
 
-        cursor = 0.0
+        cursor = inset
         for o in wall_openings:
             off = float(o["offset"])
             ow = float(o["width"])
@@ -805,10 +830,10 @@ def build_room_geometry(room, mats, palette, col_arch, col_openings):
             bar = min(0.036, (end - off) * 0.1, (top - sill) * 0.1)
             arch = arch_parts(off, end, top, bar) if o.get("top") == "arch" and kind_o != "archway" else None
             if arch:
-                for ai, (a, b, y0, y1) in enumerate(arch[1]):
-                    put_segment(f"RC_ArchFill_{rid}_{o['id']}_{ai}", seg_wall_mat, a, b, y0, y1, t, t * 0.5, col_level)
-                for ai, (a, b, y0, y1) in enumerate(arch[2]):
-                    put_segment(f"RC_ArchFrame_{rid}_{o['id']}_{ai}", palette["frame"], a, b, y0, y1, frame_t, t * 0.5, col_openings)
+                for ai, p in enumerate(arch[1]):
+                    bend_box(put_segment(f"RC_ArchFill_{rid}_{o['id']}_{ai}", seg_wall_mat, *p[:4], t, t * 0.5, col_level), *p)
+                for ai, p in enumerate(arch[2]):
+                    bend_box(put_segment(f"RC_ArchFrame_{rid}_{o['id']}_{ai}", palette["frame"], *p[:4], frame_t, t * 0.5, col_openings), *p)
             side = arch[0] if arch else top - bar
             if kind_o == "window":
                 put_segment(f"RC_WinBot_{rid}_{o['id']}", palette["frame"], off, end, sill, sill + bar, frame_t, t * 0.5, col_openings)
@@ -1645,7 +1670,7 @@ def build_from_project(project_path: str, output_blend: str, export_glb: str = N
                 return
             um = (u0 + u1) * 0.5
             px, pz = ax + ux * um - uz * shift, az + uz * um + ux * shift
-            create_box(f"RC_CustomWall_{cw['id']}_{tag}", px, -pz, welev + z0 + sh * 0.5, sw, th, sh, angle_z, mat_use, target_col)
+            return create_box(f"RC_CustomWall_{cw['id']}_{tag}", px, -pz, welev + z0 + sh * 0.5, sw, th, sh, angle_z, mat_use, target_col)
         if not cw.get("openings") and cw.get("name", "").startswith("铁艺栏杆"):
             cw_box("base", 0, length, 0, .06, wt, wmat)
             count = max(1, math.ceil(length / .12))
@@ -1677,10 +1702,10 @@ def build_from_project(project_path: str, output_blend: str, export_glb: str = N
             bar = min(0.036, (e - s) * 0.12, (top - sill) * 0.12)
             arch = arch_parts(s, e, top, bar) if op.get("top") == "arch" and op.get("kind") != "archway" else None
             if arch:
-                for ai, (a, b, y0, y1) in enumerate(arch[1]):
-                    cw_box(f"archfill{oi}_{ai}", a, b, y0, y1, eff_t, wmat)
-                for ai, (a, b, y0, y1) in enumerate(arch[2]):
-                    cw_box(f"archframe{oi}_{ai}", a, b, y0, y1, ft, palette["frame"], col_openings)
+                for ai, p in enumerate(arch[1]):
+                    bend_box(cw_box(f"archfill{oi}_{ai}", *p[:4], eff_t, wmat), *p)
+                for ai, p in enumerate(arch[2]):
+                    bend_box(cw_box(f"archframe{oi}_{ai}", *p[:4], ft, palette["frame"], col_openings), *p)
             side = arch[0] if arch else top - bar
             if op.get("kind") == "window":
                 cw_box(f"wf_b{oi}", s, e, sill, sill + bar, ft, palette["frame"], col_openings)

@@ -1,4 +1,5 @@
-import {photoManifest,photoWalk,roomBalance} from './photo-walk.js'
+import {narration,narrationClips,narrator} from './narration.js'
+import {photoManifest,photoStudy,photoWalk,roomBalance} from './photo-walk.js'
 import {walkLighting} from './lighting.js'
 import {deviceBank,effectLayer,glows,mover,movers} from './appliances.js'
 import {catalog} from './interactions.js'
@@ -93,7 +94,7 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
     <div class="rt-screen"></div>
     <div class="rt-top"><button data-do="exit" aria-label="退出">← 退出</button><select aria-label="漫游房间"></select>
       <select aria-label="漫游画质" class="rt-quality"><option value="standard">普通</option><option value="balanced">写实 · 均衡</option><option value="high">写实 · 高</option></select>
-      <button data-do="auto">自动导览</button><button data-do="controls">空间控制</button></div>
+      <button data-do="auto">自动导览</button><button data-do="sun" hidden>日照</button><button data-do="controls">空间控制</button></div>
     <button class="rt-map" title="切换朝向跟随或北向固定"><canvas width="400" height="400"></canvas><span></span></button>
     <div class="rt-dot"></div><div class="rt-note" role="status"></div>
     <div class="rt-pad rt-left"><i></i></div><div class="rt-pad rt-right"><i></i></div>
@@ -108,6 +109,7 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
   const abort=new AbortController()
   const on=(el,type,fn,cap=false)=>el.addEventListener(type,fn,{signal:abort.signal,capture:cap})
   const audio=soundscape()
+  const voice=narrator({clips:narrationClips(),player:new Audio()})
   const camera=new T.PerspectiveCamera(70,1,.035,500),rig=new T.Group()
   rig.add(camera);scene.add(rig)
   const parent=canvas.parentNode
@@ -268,19 +270,16 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
     message(outer?'外立面观察':'没有安全落脚点，已切换至观察视角')
   }
   function stopTour() {
-    if(tour&&window.speechSynthesis) speechSynthesis.cancel()
+    voice.stop()
     tour=null;$('.rt-caption').textContent='';$('[data-do=auto]').textContent='自动导览'
   }
   function narrate() {
-    const line=room.name+'，'+roomArea(room).toFixed(1)+' 平方米，层高 '+room.height+' 米。'+
-      ((room.openings||[]).some(o=>o.kind==='window')?'这里可切换窗帘和日光。':'可在空间控制中调整灯光。')
-    $('.rt-caption').textContent=line
-    if(window.speechSynthesis) {
-      speechSynthesis.cancel()
-      const utter=new SpeechSynthesisUtterance(line)
-      utter.lang='zh-CN';speechSynthesis.speak(utter)
-    }
-    tour.wait=9
+    const lines=narration(room,tour.step=(tour.step??-1)+1),visit=tour
+    $('.rt-caption').textContent=lines.join('')
+    // 没有语音时按阅读速度停留，有语音时念完再走。
+    const size=lines.join('').length,stay=visit.wait=Math.max(9,size*.4)
+    // 静音或语音瞬间结束时，仍留出看清画面的时间。
+    voice.say(lines,()=>{if(tour===visit) visit.wait=Math.min(visit.wait,Math.max(1.2,size*.18-(stay-visit.wait)))})
   }
   function guide(dt) {
     if(tour.wait>0) {yaw-=dt*.16;tour.wait-=dt;return}
@@ -675,6 +674,9 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
   }
   const actions={
     exit:close,controls:()=>{panel.hidden=!panel.hidden},
+    sun:()=>{
+      initial.sunlight.toggle()
+    },
     auto:()=>{
       if(trip) return
       endView()
@@ -775,30 +777,46 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
     const t=settings[room.id]
     const machines=[...bank.records.values()].filter(v=>v.room===room)
     audio.air((t.ac&&!machines.some(v=>v.type==='ac')&&show)||machines.some(v=>v.state.power&&v.config.sound!=='silent'&&['ac','fan','purifier','washer','dryer','dishwasher','water','coffee','shower','faucet','hob','hood'].includes(v.type)))
-    const daylight=night?0:observation?.outer?1:(t.curtain?1:.16)*(t.sheer?1:.68)*(t.window?1:.92)
+    const study=xr?null:initial.sunlight?.value()
+    const dusk=study?study.day<.2:night
+    const daylight=(study?study.day:night?0:1)*(observation?.outer?1:(t.curtain?1:.16)*(t.sheer?1:.68)*(t.window?1:.92))
     const col=kelvinToColor(t.k)
     sky.intensity=.24+(quality.value==='standard'?1.47:.94)*daylight
     sun.intensity=.13+1.94*daylight
     scene.environmentIntensity=.12+daylight*.32
-    if(scene.background.isColor) scene.background.setHex(night?0x1a2937:0xc6deeb)
+    if(scene.background.isColor) scene.background.set(study?study.backdrop:night?0x1a2937:0xc6deeb)
+    initial.followSun?.(study?.direction)
+    if(!!study!==sunny) {
+      sunny=!!study
+      if(!study) sun.color.copy(plainSun)
+      $('[data-do=sun]').setAttribute('aria-pressed',String(sunny))
+      modal.classList.toggle('sunny',sunny)
+    }
+    if(study) {
+      sky.intensity=.12+(quality.value==='standard'?1:.62)*daylight
+      sun.color.set(study.sun)
+      sun.intensity=4.2*study.direct
+      scene.environmentIntensity=.05+.25*daylight
+    }
+    if(backdrop.visible) horizon.material.uniforms.day.value=study?study.day:night?0:1
     lamp.color.copy(col)
     const rm=rooms.find(v=>v.data===room)
     lamp.position.copy(rm.center)
     lamp.position.y=rm.elev+room.height*(room.ceiling?.5:1)-(room.ceiling?0:.35)
     lamp.intensity=t.main*.046
     for(const v of rooms) {
-      v.lightRig(v===rm,col.getHex(),daylight,settings[v.data.id])
+      v.lightRig(v===rm,col.getHex(),daylight,study?{...settings[v.data.id],beam:0}:settings[v.data.id])
     }
-    horizon.visible=!p.render?.walkSky||night||quality.value==='standard'
+    horizon.visible=!p.render?.walkSky||night||!!study||quality.value==='standard'
     if(now-shadowTime>150) {shadowTime=now;renderer.shadowMap.needsUpdate=true}
-    exterior?.set(night||xr||quality.value==='standard'?0:1,1)
+    exterior?.set(study||night||xr||quality.value==='standard'?0:1,1)
     const wanted=photo&&quality.value==='photo'&&!observation?.outer&&!xr&&!trip
-    const live=!wanted?'':photo.covers(room.id)?night&&!photo.dims(room.id)?'这一区域还没有照片级夜景，先显示实时画面':'':'这里还没有照片级画面，先显示实时画面'
+    const live=!wanted?'':photo.covers(room.id)?study?photo.follows(room.id)?'':'这里的照片级画面还不能跟随日照，先显示实时画面':night&&!photo.dims(room.id)?'这一区域还没有照片级夜景，先显示实时画面':'':'这里还没有照片级画面，先显示实时画面'
     if(live!==liveNote) {liveNote=live;if(live) message(live)}
     if(wanted&&!live&&photo.ready(room.id)) {
-      photo.draw(camera,room.id,{scene,layer:effectLayer,movers,glows,...world.fittings(),light:{night,room:roomLight}})
+      photo.draw(camera,room.id,{scene,layer:effectLayer,movers,glows,...world.fittings(),light:{night,room:roomLight,sun:photoStudy(study)}})
     }
-    else lighting.draw(rm,daylight,night,xr)
+    else lighting.draw(rm,daylight,dusk,xr,study)
     if(now-lastMap>80) {
       lastMap=now
       radar($('.rt-map canvas'),nav,level(),pos,yaw,rotate,stops)
@@ -832,7 +850,12 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
   const initialShadows=renderer.shadowMap.autoUpdate
   renderer.shadowMap.autoUpdate=false
   renderer.shadowMap.needsUpdate=true
-  let shadowTime=0
+  let shadowTime=0,sunny=false
+  const plainSun=sun.color.clone()
+  if(initial.sunlight) {
+    initial.sunlight.mount(modal)
+    $('[data-do=sun]').hidden=false
+  }
   function close() {
     if(closed) return
     closed=true;save();stopTour()
@@ -842,6 +865,8 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
     renderer.setAnimationLoop(null)
     lighting.dispose()
     photo?.dispose()
+    initial.sunlight?.mount()
+    sun.color.copy(plainSun)
     diffuse.dispose()
     backdrop.removeFromParent()
     for(const m of [ground,horizon]) {m.geometry.dispose();m.material.dispose()}

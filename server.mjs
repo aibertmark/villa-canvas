@@ -986,6 +986,12 @@ export async function createViewer({ root = appRoot, example = false, driveId, d
         await requireFile(path.join(folder, name), 512 * 1024 * 1024)
         return path.join(folder, name)
       }
+      if (area === 'narration' && (name === 'index.json' || /^[a-f0-9]{20}\.m4a$/.test(name))) {
+        const folder = path.join(root, 'private', 'narration')
+        await requireFolder(folder)
+        await requireFile(path.join(folder, name), 8 * 1024 * 1024)
+        return path.join(folder, name)
+      }
       return area === 'renders' ? renderManager.resolveRenderFile(name) : null
     }
     // 失败原因可能含本机路径，对外只说没有找到。

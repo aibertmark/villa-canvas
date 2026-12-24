@@ -214,10 +214,19 @@ export function validateProject(value,{repair=false}={}) {
   if (version !== 1 && version !== 2) fail('version', '当前仅支持数字版本 1 或 2')
   const v2 = version === 2
   fields(value, '项目', ['version', 'title', 'rooms', 'materials', 'routes'],
-    v2 ? ['facade','experience','lighting','kelvin','links','building','review', 'comparison', 'wallThicknessMm', 'items', 'cameras', 'floorplan', 'render', 'walls', 'measurements'] : [])
+    v2 ? ['facade','site','experience','lighting','kelvin','links','building','review', 'comparison', 'wallThicknessMm', 'items', 'cameras', 'floorplan', 'render', 'walls', 'measurements'] : [])
   experience(value.experience,'experience',['night','show','autoTour','rotate'])
   if (value.lighting!==undefined) choice(value.lighting,'lighting',['day','night','warm2700','cool4000'])
   if (value.kelvin!==undefined) integer(value.kelvin,'kelvin',2000,6500)
+  if (value.site!==undefined) {
+    const s=value.site
+    fields(s,'site',['latitude','longitude','timezone'],['place','bearing'])
+    range(s.latitude,'site.latitude',-66,66,'°')
+    range(s.longitude,'site.longitude',-180,180,'°')
+    range(s.timezone,'site.timezone',-12,14,'，单位为小时')
+    if (s.place!==undefined) text(s.place,'site.place',40)
+    if (s.bearing!==undefined) range(s.bearing,'site.bearing',0,359.99,'°')
+  }
   if (value.facade!==undefined) {
     const f=value.facade
     fields(f,'facade',[],['wall','stone','trim','tile','rafter','roof','rail','plinth','pitch','overhang'])

@@ -19,6 +19,7 @@ import { drawPlan, planCommand } from './plan.js'
 import { assetQaSection, pickRegion, renderCloudConfigSection } from './render-extras.js'
 import { halfExtent, localOf, roomAt } from './plan-tools.js'
 import { createScene } from './scene.js'
+import { sunPanel } from './sun-panel.js'
 import { $, all, button, el, pressed, saveText } from './dom.js'
 import { ROUTE_NAMES, SURFACE_NAMES, TOOLS, drawingLink, materialCard, reflectTool, routeList, scopePicker, surfaceTabs, usageHint } from './panels.js'
 
@@ -522,7 +523,7 @@ function start({ project: initial, source, readOnly, revision }) {
       rebuildSceneNow()
       if (cam && room === inside) scene?.jumpToCamera(cam)
       if(resume&&getRoom(resume)) {
-        scene?.startExperience(resume,scheme,readOnly?null:commitExperience)
+        scene?.startExperience(resume,scheme,readOnly?null:commitExperience,undefined,sun)
         if(controlsOpen) document.querySelector('dialog.rc-tour [data-do=controls]')?.click()
       }
       notify('已同步外部更新，可用撤销查看更新前的版本。')
@@ -3470,7 +3471,7 @@ function start({ project: initial, source, readOnly, revision }) {
     const show = (visible, ...selectors) => { for (const one of selectors) $(one).hidden = !visible }
     show(inRoom, '#back')
     show(planar, '#plan', '#layers')
-    show(!planar, '#view')
+    show(!planar, '#view', '#sunlight')
     show(mode === 'real', '#time')
     show(true, '#schemes')
     document.body.classList.toggle('reduce', calm)
@@ -3493,6 +3494,26 @@ function start({ project: initial, source, readOnly, revision }) {
 
     reflectTool(tool, roomName)
     $('#hint').textContent = usageHint({ tool, planar, inRoom, tracing: route !== null })
+  }
+
+  const sun = sunPanel({
+    home: $('.stage'),
+    getSite: () => project.site,
+    // 房子只有一个位置，两套方案共用。
+    setSite(site) {
+      for (const design of [project, other]) if (design) Object.assign(design, { version: 2, site: { ...site } })
+      recordIfMutated()
+      syncHistoryUI()
+    },
+    changed() {
+      pressed($('#sunlight'), sun.on)
+      document.body.classList.toggle('sunny', sun.on)
+      scene?.update({ sunlight: sun.value() })
+    }
+  })
+  $('#sunlight').onclick = () => {
+    sun.toggle()
+    if (sun.on && !project.site) notify('先选城市，再核对平面上方的朝向，日照才准确。')
   }
 
   const toolPanels = {
@@ -3608,9 +3629,10 @@ function start({ project: initial, source, readOnly, revision }) {
         return setView('plan')
       }
     }
+    if (sun.on) sun.refresh()
     // Editing always shows the live model.
     const baked = readOnly || ['furniture', 'finish', 'lines', 'edit', 'calibrate', 'cad'].includes(tool) ? null : photo.rooms(project, plans[scheme], historyStack.lastJson, !historyStack.dirty)
-    scene.update({ mode, room, lighting, kelvin, ao, finishes: plans[scheme], route, mepRoom: tool === 'lines' ? (mepRoomId || null) : null, reduced: calm, level, dragItems: tool === 'furniture', photo: baked })
+    scene.update({ mode, room, lighting, kelvin, ao, finishes: plans[scheme], route, mepRoom: tool === 'lines' ? (mepRoomId || null) : null, reduced: calm, level, dragItems: tool === 'furniture', photo: baked, sunlight: sun.value() })
   }
 
   syncRoomCatalog()
@@ -3726,7 +3748,7 @@ function start({ project: initial, source, readOnly, revision }) {
     setView('real')
     tool=''
     openRoom(id)
-    scene?.startExperience(id,scheme,readOnly?null:commitExperience,quality)
+    scene?.startExperience(id,scheme,readOnly?null:commitExperience,quality,sun)
   }
   $('#walk-enter-toggle').onclick = e => {
     e.currentTarget.blur()

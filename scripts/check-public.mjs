@@ -7,28 +7,29 @@ import { createHash } from 'node:crypto'
 const PUBLISHED = {
   '': '.gitignore AGENTS.md LICENSE README.md index.html package-lock.json package.json server.mjs',
   blender: `asset_qa.py assets_helper.py bake_facade.py bake_walk.py build_scene.py render_scene.py
-    photo_bake.py photo_common.py photo_denoise.py photo_export.py photo_flipfix.py photo_geom.py photo_grade.py
-    photo_mats.py photo_pack.py photo_prep.py photo_probe.py photo_requirements.txt photo_shell.py photo_zone.py`,
+    photo_bake.py photo_cast.py photo_common.py photo_denoise.py photo_export.py photo_flipfix.py photo_geom.py photo_grade.py
+    photo_kind.py photo_mats.py photo_pack.py photo_prep.py photo_probe.py photo_raster.py photo_requirements.txt photo_shell.py photo_spread.py
+    photo_sun.py photo_zone.py`,
   cloud: 'Dockerfile.runpod colab_drive_runner.py colab_render_worker.py drive_walk.py modal_blender.py runpod_handler.py walk_worker.py',
   docs: 'ARCHITECTURE.md BLENDER_MCP.md CLOUD_RENDER.md DATA.md',
   example: 'project.json tour.json',
   mcp: 'describe.mjs interaction.mjs library.mjs server.mjs store.mjs tools.mjs',
-  scripts: 'check-public.mjs',
+  scripts: 'check-public.mjs narrate.mjs',
   server: 'files.mjs web.mjs',
   'skills/photoreal': 'SKILL.md',
   src: `appliances.js blender.js cad.js calibrate.js ceiling.js design.js detail-panel.js detail.js devices.js dom.js
     dxf.js editor.js facade-light.js facade.js furnish-kit.js furnish.js furniture-ai.js geometry.js immersive.js
-    interaction-panel.js interactions.js library.js lighting.js main.js mep-ai.js mep.js models.js panels.js
+    interaction-panel.js interactions.js library.js lighting.js main.js mep-ai.js mep.js models.js narration.js panels.js
     pano-viewer.js photo-panel.js photo-walk.js plan-tools.js plan.js render-extras.js review-panel.js review.js
-    rules.js scene.js stage.js stair.js studio-panel.js studio.js style.css surface-field.js surfaces.js svg.js
+    rules.js scene.js stage.js stair.js studio-panel.js studio.js style.css sun-panel.js sunlight.js surface-field.js surfaces.js svg.js
     swatches.js validate.js view.js vision.js visual.js walk.js`,
   'src/render': `asset-qa.js cloud-walk.js colab-cli.js colab-drive.js config.js drive.js enhance.js flow.js local-metal.js
     manager.js modal.js photo-jobs.js runpod.js walk-jobs.js`,
   tests: `ai-plan.test.mjs cad.test.mjs calibrate.test.mjs ceiling.test.mjs design.test.mjs detail.test.mjs
     drive-auth.test.mjs drive.test.mjs dxf.test.mjs enhance.test.mjs entry.test.mjs facade-light.test.mjs
     facade.test.mjs field-fill.test.mjs hd-flow.test.mjs interaction.test.mjs mcp.test.mjs mep.test.mjs
-    models.test.mjs photo-jobs.test.mjs photo-walk.test.mjs plan-tools.test.mjs reflection-depth.test.mjs
-    render-qa.test.mjs render.test.mjs review.test.mjs server.test.mjs stair.test.mjs studio.test.mjs support.mjs
+    models.test.mjs narration.test.mjs photo-jobs.test.mjs photo-walk.test.mjs plan-tools.test.mjs reflection-depth.test.mjs
+    render-qa.test.mjs render.test.mjs review.test.mjs server.test.mjs stair.test.mjs studio.test.mjs sunlight.test.mjs support.mjs
     validate.test.mjs vision.test.mjs walk-cloud.test.mjs walk.test.mjs`
 }
 

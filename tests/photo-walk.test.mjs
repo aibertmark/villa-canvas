@@ -8,7 +8,7 @@ import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { createViewer } from '../server.mjs'
 import { builtInEffects, mover, movers } from '../src/appliances.js'
-import { movingParts, roomBalance } from '../src/photo-walk.js'
+import { movingParts, photoStudy, roomBalance, sunVector, sunWeights } from '../src/photo-walk.js'
 
 const slots = 40, bodies = 8
 const uniformSet = () => ({
@@ -73,7 +73,7 @@ test('水从模型的龙头口流出', () => {
   assert.ok(Math.abs(jet.position.x + .03) < .001 && Math.abs(jet.position.z - .01) < .001)
 })
 
-test('照片级素材只开放清单目录内的固定类型', async t => {
+test('照片级素材与导览配音只开放清单目录内的固定类型', async t => {
   const root = await mkdtemp(join(tmpdir(), 'photo-walk-'))
   t.after(() => rm(root, { recursive: true, force: true }))
   for (const source of ['example', 'private']) {
@@ -83,6 +83,9 @@ test('照片级素材只开放清单目录内的固定类型', async t => {
   await mkdir(join(root, 'private', 'photo-walk'))
   await writeFile(join(root, 'private', 'photo-walk', 'manifest.json'), '{"sets":[]}')
   await writeFile(join(root, 'private', 'photo-walk', 'notes.txt'), 'x')
+  await mkdir(join(root, 'private', 'narration'))
+  const clip = 'a1b2c3d4e5f6a7b8c9d0.m4a'
+  for (const name of ['index.json', clip, 'notes.txt']) await writeFile(join(root, 'private', 'narration', name), '{}')
   const load = (port, path) => new Promise((ok, no) => get({ host: '127.0.0.1', port, path }, res => { res.resume(); ok(res.statusCode) }).on('error', no))
   for (const example of [false, true]) {
     const server = await createViewer({ root, example })
@@ -90,7 +93,8 @@ test('照片级素材只开放清单目录内的固定类型', async t => {
     const { port } = server.address()
     try {
       assert.equal(await load(port, '/photo/manifest.json'), example ? 404 : 200)
-      for (const path of ['/photo/notes.txt', '/photo/missing.glb', '/photo/../project.json', '/photo/%2e%2e/project.json', '/photo/']) assert.notEqual(await load(port, path), 200)
+      for (const name of ['index.json', clip]) assert.equal(await load(port, '/narration/' + name), example ? 404 : 200)
+      for (const path of ['/narration/notes.txt', '/narration/../project.json', '/narration/%2e%2e/project.json', '/photo/notes.txt', '/photo/missing.glb', '/photo/../project.json', '/photo/%2e%2e/project.json', '/photo/']) assert.notEqual(await load(port, path), 200)
     } finally { server.close(); server.closeAllConnections() }
   }
 })
@@ -108,4 +112,23 @@ test('照片级灯光按烘焙时的设置折算，关灯为零，拉窗帘只�
   assert.ok(closed.day < .5)
   assert.deepEqual(closed.lamp.toArray(), [1, 1, 1])
   assert.equal(at({ curtain: false }, false).day, 1)
+})
+
+test('阳光在烘焙过的方向上取精确结果，方向之间平滑过渡', () => {
+  const baked = [[220, 24], [180, 33], [105, 14], [255, 14]].map(sunVector)
+  const exact = sunWeights(baked, sunVector([105, 14]))
+  assert.ok(exact[2] > .9999)
+  const between = sunWeights(baked, sunVector([200, 28]))
+  assert.ok(Math.abs(between.reduce((a, b) => a + b) - 1) < 1e-9)
+  assert.ok(between[0] > .3 && between[1] > .3 && between[2] < .02)
+  // 平面上方为 -Z，方位角顺时针：西南的太阳在 -X、+Z 一侧。
+  const { x, y, z } = sunVector([220, 24])
+  assert.ok(x < 0 && y > 0 && z > 0)
+})
+
+test('照片级画面按日照条的太阳取光，关闭日照时用定稿阳光', () => {
+  assert.equal(photoStudy(null), null)
+  const low = photoStudy({ direction: { x: .9, y: -.2, z: .1 }, altitude: -8 })
+  assert.ok(low.at.y > 0 && Math.abs(low.at.length() - 1) < 1e-9)
+  assert.deepEqual(low.beam, [0, 0, 0])
 })

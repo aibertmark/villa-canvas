@@ -24,6 +24,7 @@ import { buildBreakerSchedule } from '../src/mep.js'
 import { cabinetDefaults, cabinetReview, checks, circulation, defaults as reviewDefaults, nodeSchedule } from '../src/review.js'
 import { ceilingDefaults } from '../src/ceiling.js'
 import { facadeDefaults, roofClusters } from '../src/facade.js'
+import { cities } from '../src/sunlight.js'
 import { visualModel } from '../src/visual.js'
 import { isFlat } from '../src/models.js'
 import { itemOutline, neighborGaps, sideLabels, snapPoint, wallGaps, wallTargets } from '../src/plan-tools.js'
@@ -469,7 +470,10 @@ export function createTools(store) {
       ...Object.fromEntries(Object.entries(stairOptions).map(([key, [title, options]]) => [key, choice(options.map(o => o[0]), title + '：' + options.map(o => o.join(' ')).join('，')).optional()])),
       ledTreads: flag('踏步灯带').optional(),
       title: text(100, '项目标题').optional(), wallThicknessMm: int(80, 360, '墙厚，毫米').optional(),
-      review: z.strictObject({ width: int(100, 5000, '目标净宽'), height: int(100, 5000, '目标净高'), sill: int(0, 500, '最大门槛') }).describe('通行目标，毫米').optional(), ...common
+      review: z.strictObject({ width: int(100, 5000, '目标净宽'), height: int(100, 5000, '目标净高'), sill: int(0, 500, '最大门槛') }).describe('通行目标，毫米').optional(),
+      site: z.strictObject({ place: text(40, '地点名称').optional(), latitude: number(-66, 66, '纬度，北纬为正').optional(), longitude: number(-180, 180, '经度，东经为正').optional(),
+        timezone: number(-12, 14, '与世界时相差的小时数，中国为 8').optional(), bearing: number(0, 359.99, '平面上方的实际朝向，从真北起顺时针，度，默认 0').optional() })
+        .describe('日照模拟用的位置与朝向。中国主要城市只给 place 即可，其他地点另给经纬度与时区。按项合并').optional(), ...common
     },
     actions: {
       arrange: { about: '复制需 dx/dz，对齐至少两间，等距至少三间。', need: ['rooms', 'mode'], may: ['dx', 'dz'], run: args => edit(args, p => {
@@ -534,9 +538,15 @@ export function createTools(store) {
         p.building = { ...p.building, ...args.building }
         return { building: p.building, report: buildingReport(p.building).map(r => r.join(' · ')) }
       }) },
-      set_project: { about: '修改标题、墙厚或通行目标。', may: ['title', 'wallThicknessMm', 'review'], run: args => edit(args, p => {
+      set_project: { about: '修改标题、墙厚、通行目标，或日照模拟用的城市与房屋朝向。', may: ['title', 'wallThicknessMm', 'review', 'site'], run: args => edit(args, p => {
         assign(p, args, ['title', 'wallThicknessMm', 'review'])
-        return { title: p.title, wallThicknessMm: p.wallThicknessMm ?? 180, review: p.review || reviewDefaults }
+        if (args.site) {
+          const city = cities.find(c => c[0] === args.site.place)
+          const site = { ...p.site, ...(city ? { latitude: city[1], longitude: city[2], timezone: 8 } : {}), ...args.site }
+          if (['latitude', 'longitude', 'timezone'].some(k => site[k] === undefined)) throw Error('这个地点不在城市列表中，请同时给出 latitude、longitude 和 timezone。')
+          p.site = site
+        }
+        return { title: p.title, wallThicknessMm: p.wallThicknessMm ?? 180, review: p.review || reviewDefaults, site: p.site || null }
       }) }
     }
   })
@@ -1031,7 +1041,7 @@ export function createTools(store) {
       cloud_resume:{about:'续跑未完成房间。',need:['job'],may:['budget','confirmCloud','dryRun'],run:a=>walkJobs(store)({...a,action:'resume'})},
       photo_guide: {about:'照片级漫游的完整做法：流程、材质与灯光思路、踩过的坑、验收标准。做照片级之前先读。',run:async()=>({guide:await readFile(new URL('../skills/photoreal/SKILL.md',import.meta.url),'utf8')})},
       photo_status: {about:'照片级画面每个楼层是否最新，以及后台更新进度。',run:async()=>{store.writable();return photoStatus(store.root)}},
-      photo_update: {about:'在本机后台重新计算照片级画面，每层约 40 分钟。zones 省略时只更新过期的楼层。先 dryRun 看范围与时间。',may:['zones','dryRun'],run:async a=>{
+      photo_update: {about:'在本机后台重新计算照片级画面，每层约 25–55 分钟。zones 省略时只更新过期的楼层。先 dryRun 看范围与时间。',may:['zones','dryRun'],run:async a=>{
         store.writable()
         const s=await photoStatus(store.root)
         if(a.dryRun){const z=s.zones.filter(z=>a.zones?a.zones.includes(z.id):z.state!=='ready');return {ready:s.ready,reason:s.reason,zones:z.map(z=>z.id),minutes:z.reduce((t,z)=>t+z.minutes,0)}}

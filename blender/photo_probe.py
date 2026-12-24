@@ -13,4 +13,6 @@ for q in bpy.data.objects:
         house=H[0][0]<x<H[1][0] and H[0][1]<y<H[1][1]
         if (house and (TOP is None or z<TOP)) or all(Z[0][i]-.3<v<Z[1][i]+.3 for i,v in enumerate((x,y,z))) or (FH and all(FH[0][i]<v<FH[1][i] for i,v in enumerate((x,y,z)))): q.hide_render=True
     if q.type=='LIGHT' and q.data.type!='SUN': q.hide_render=True
+if C.get('farGround') is not None:      # 从院子望出去能看到房子脚下，补上被房子占掉的那块草地
+    x0,y0,x1,y1,z=C['farGround']; d=bpy.data.meshes.new('地面补'); d.from_pydata([(x0,y0,z),(x1,y0,z),(x1,y1,z),(x0,y1,z)],[],[(0,1,2,3)]); d.materials.append(bpy.data.materials['PR_草地']); S.collection.objects.link(bpy.data.objects.new('地面补',d))
 o.location=C['far']; S.render.resolution_x,S.render.resolution_y=w*4,w*2; S.cycles.samples=max(16,spp//2); render(os.getcwd()+'/'+SD+'far.exr',True); print('## PROBE')

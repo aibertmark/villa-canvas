@@ -24,6 +24,9 @@ def texmul(name,src,gain,k):
 GAIN={}; SC={}; LEAF={}
 for m in list(bpy.data.materials):
     n=m.name; base=n.split('.')[0]
+    if n.startswith('foliage'):      # 叶片的透光由网页计算，导出只留底色
+        T=m.node_tree; T.links.new(bsdf(m).outputs[0],next(x for x in T.nodes if x.type=='OUTPUT_MATERIAL').inputs[0])
+    if m.get('glow'): bsdf(m).inputs['Emission Strength'].default_value=m['glow']      # 烘焙时调亮的小灯，画面里用原来的亮度
     if n.startswith('PR_'):
         r=next((x for x in m.node_tree.nodes if x.type=='VALTORGB'),None); cs=[np.array(e.color[:3]) for e in r.color_ramp.elements] if r else None; pb=bsdf(m); c=np.array(pb.inputs['Base Color'].default_value[:3]); ro=pb.inputs['Roughness'].default_value; me=pb.inputs['Metallic'].default_value
         ti=next((x.image for x in m.node_tree.nodes if x.type=='TEX_IMAGE' and x.image and x.name!='BAKE'),None)
@@ -72,7 +75,7 @@ def boxuv(d,ms,mi,lt): # 改用按位置取样的材质时，原物件没有盒�
 def hidden(g,d):
     """两面完全重合时，被压住的一面烘焙全黑，网页会随机画到它；只在导出副本里去掉这种面。"""
     import glob,bmesh; from mathutils.bvhtree import BVHTree; from mathutils import Vector
-    f=sorted(glob.glob(f'{SD}{g}_*_dn.exr'),key=os.path.getmtime)
+    f=glob.glob(f'{SD}{g}K_*_dn.exr') or sorted(glob.glob(f'{SD}{g}_*_dn.exr'),key=os.path.getmtime)
     if g not in 'AB' or not f: return
     q=lambda c,k,t,m=1:(lambda a:(c.foreach_get(k,a),a)[1])(np.empty(len(c)*m,t))
     im=bpy.data.images.load(os.path.abspath(f[-1])); z=im.size[0]; L=np.empty(z*z*4,np.float32); im.pixels.foreach_get(L); L=L.reshape(z,z,4)[...,:3].max(-1); bpy.data.images.remove(im)
@@ -93,8 +96,9 @@ for g in ONLY or ('A','B','C','Vi','Vo','G'):
     if any(n in SC for n in ms):
         s=np.array([SC.get(n,1.) for n in ms])[mi].repeat(lt); u=d.uv_layers['BX'].uv; a=np.empty(len(u)*2,np.float32); u.foreach_get('vector',a); u.foreach_set('vector',(a.reshape(-1,2)*s[:,None]).astype(np.float32).ravel())
     if g[0]=='V':
-        z=np.load(f'{SD}{g}S.npz' if os.path.exists(f'{SD}{g}S.npz') else f'{SD}{g}.npz')['WALK_'+g].astype(np.float32); a=d.attributes.new('_LIGHT','FLOAT_VECTOR','POINT'); a.data.foreach_set('vector',np.clip(z,0,20).ravel()); d.color_attributes.remove(d.color_attributes['LIGHT'])
+        z=np.load(next(p for p in(f'{SD}{g}K.npz',f'{SD}{g}S.npz',f'{SD}{g}.npz') if os.path.exists(p)))['WALK_'+g].astype(np.float32); a=d.attributes.new('_LIGHT','FLOAT_VECTOR','POINT'); a.data.foreach_set('vector',np.clip(z,0,20).ravel()); d.color_attributes.remove(d.color_attributes['LIGHT'])
         if os.path.exists(f'{SD}{g}L.npz'): z=np.load(f'{SD}{g}L.npz')['WALK_'+g].astype(np.float32); a=d.attributes.new('_LAMP','FLOAT_VECTOR','POINT'); a.data.foreach_set('vector',np.clip(z,0,20).ravel())
+        if os.path.exists(f'{SD}{g}N.npy'): a=d.attributes.new('_VID','FLOAT','POINT'); a.data.foreach_set('value',np.arange(len(d.vertices),dtype=np.float32))      # 顶点编号：网页据此取各方向的反弹光
         vi=np.empty(len(d.loops),np.int32); d.loops.foreach_get('vertex_index',vi); vm=np.zeros(len(d.vertices),np.int32); vm[vi]=mi.repeat(lt); C=np.empty(len(d.vertices)*3,np.float32); d.attributes['_COL'].data.foreach_get('vector',C); C=C.reshape(-1,3)
         if 'rnd' in d.attributes:
             r=np.empty(len(d.vertices),np.float32); d.attributes['rnd'].data.foreach_get('value',r)
