@@ -4,6 +4,8 @@ import {roomLevel,roomElevation,roomContour,roomBounds,roomWalls,slabHoles,openi
 
 export const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1])
 export const along=(w,u,v=0)=>w.a.map((x,i)=>x+w.dir[i]*u+w.inward[i]*v)
+/** 一步能跨上的高差，略高于一级踏步。 */
+const stride=.2
 export const clamp=(v,a,b)=>Math.min(b,Math.max(a,v))
 export function segmentGap([x,z],[a,b],[c,d]) {
   const dx=c-a,dz=d-b,t=clamp(((x-a)*dx+(z-b)*dz)/(dx*dx+dz*dz||1),0,1)
@@ -110,7 +112,7 @@ export function navigation(p) {
     const r=inRoom(q,l)
     return r?roomElevation(r):null
   }
-  const adjacent=(a,b)=>a!=null&&b!=null&&Math.abs(a-b)<.12
+  const adjacent=(a,b)=>a!=null&&b!=null&&Math.abs(a-b)<stride
   function clear(q,l,ignoreDoors=false,pad=radius) {
     const zone=zones.find(v=>v.level===l&&pointInPolygon(...q,v.ring))
     if(!zone) return false
@@ -181,7 +183,7 @@ export function routeTo(nav,start,r) {
       const q=[node.q[0]+dx*step,node.q[1]+dz*step],key=q.map(u=>Math.round(u/step)).join(',')
       if(seen.has(key)) continue
       seen.add(key)
-      if(nav.clear(q,level)&&Math.abs(nav.floor(q,level)-nav.floor(node.q,level))<.12) queue.push({q,prev:node})
+      if(nav.clear(q,level)&&Math.abs(nav.floor(q,level)-nav.floor(node.q,level))<stride) queue.push({q,prev:node})
     }
   }
   return null
