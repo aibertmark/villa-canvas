@@ -2,7 +2,7 @@ import {hingeAtEnd, opensOut} from './geometry.js'
 import {applianceModel,builtInMotion,builtInEffects,movers} from './appliances.js'
 import { immerse } from './immersive.js'
 import { archParts, bend, facadeDefaults } from './facade.js'
-import { hiddenGap, slidingDoor } from './walk.js'
+import { hiddenGap, navigation, slidingDoor } from './walk.js'
 export { archParts }
 
 /** 一段墙体：高度为 1 的盒体，由网格缩放到实际高度，剖切时只改缩放。quad 见 facade.js。 */
@@ -1088,10 +1088,22 @@ export function createScene(host, project, {
   const orderedRooms = [...rooms].sort((a, b) => a.level - b.level || a.bounds.x - b.bounds.x || a.bounds.z - b.bounds.z)
   const roomContours = new Map(rooms.map(r => [r.data.id, roomContour(r.data)]))
 
+  // 院子和露台的高度是围墙高度，头顶没有天花，按正常人高看。
+  const openAir = rm => ['courtyard', 'terrace'].includes(rm.data.kind)
+  const eyeHeight = rm => openAir(rm) ? 1.55 : Math.min(1.55, rm.data.height * 0.58)
+  const headroom = rm => (openAir(rm) ? Math.max(3, rm.data.height) : rm.data.height) - 0.18
+  let footing = null
+  /** 脚下比房间地面高出多少：站在台阶或平台上时大于 0。 */
+  function raised(rm, x, z) {
+    footing ??= navigation(project)
+    const y = footing.floor([x, z], rm.level)
+    return y === null ? 0 : Math.max(0, y - rm.elev)
+  }
+
   function roomBaseEye(rm) {
     // 优先站在房间最大内接矩形的南侧安全视点（绝不出生在 L 型缺口或邻室墙内）
     const rect = rm.data.kind === 'open_hall' ? rm.bounds : largestInscribedRect(rm.data)
-    const eyeY = rm.elev + Math.min(1.55, rm.data.height * 0.58)
+    const eyeY = rm.elev + eyeHeight(rm)
     const eyeX = rect.x + rect.width / 2
     const eyeZ = rect.maxZ - Math.min(0.45, rect.depth * 0.16)
     return { x: eyeX, y: eyeY, z: eyeZ }
@@ -1153,9 +1165,15 @@ export function createScene(host, project, {
     }
     if (changedRoom) rebuildPortals(nextRoom)
     if (!silent && (changedRoom || reason === 'floor-up' || reason === 'floor-down' || reason === 'step')) {
-      onRoomCross?.(nextRoom.data.id, reason)
+      moved(nextRoom, reason)
     }
     redraw()
+  }
+  /** 走进另一间后记下所在房间，之后的局部更新（日照、开关灯）才不会把镜头拉回最初点开的那间。 */
+  function moved(rm, reason) {
+    state.room = rm.data.id
+    if (state.level != null) state.level = rm.level
+    onRoomCross?.(rm.data.id, reason)
   }
   function walkIntoRoom(nextRoom, reason = 'walk') {
     if (!nextRoom || nextRoom === active) return
@@ -1179,7 +1197,7 @@ export function createScene(host, project, {
       toX = base.x
       toZ = base.z
     }
-    const toY = nextRoom.elev + Math.min(1.55, nextRoom.data.height * 0.58)
+    const toY = nextRoom.elev + raised(nextRoom, toX, toZ) + eyeHeight(nextRoom)
     const lookDx = nextRoom.center.x - toX
     const lookDz = nextRoom.center.z - toZ
     const toYaw = Math.hypot(lookDx, lookDz) > 0.25 ? Math.atan2(-lookDx, -lookDz) : 0
@@ -1219,7 +1237,7 @@ export function createScene(host, project, {
         toZ = nextRoom.center.z
       }
     }
-    const toY = nextRoom.elev + Math.min(1.55, nextRoom.data.height * 0.58)
+    const toY = nextRoom.elev + raised(nextRoom, toX, toZ) + eyeHeight(nextRoom)
     floorHold.cooldownUntil = performance.now() + 700
     floorHold.dir = 0
     startGlideTo(nextRoom, toX, toY, toZ, delta > 0 ? 'floor-up' : 'floor-down')
@@ -1441,11 +1459,13 @@ export function createScene(host, project, {
       const rm = floorRmId ? lookup.get(floorRmId) : null
       if (!rm) return null
       // 命中地板或地板上厚度 <= 8cm 的地毯/薄垫，才视为可行走地面；命中墙体/沙发/桌柜则停止
-      const isWalkable = Boolean(obj.userData.rcFloorRoomId) || (hit.point.y >= rm.elev - 0.03 && hit.point.y <= rm.elev + 0.08)
+      // 台阶和入户平台同样可走，脚下标高沿坡度估算，与踏面最多差一级
+      const lift = raised(rm, hit.point.x, hit.point.z), above = hit.point.y - rm.elev - lift
+      const isWalkable = Boolean(obj.userData.rcFloorRoomId) || (lift ? Math.abs(above) <= 0.2 : above >= -0.03 && above <= 0.08)
       if (!isWalkable) return null
       const dist = Math.hypot(hit.point.x - interior.eyeX, hit.point.z - interior.eyeZ)
       if (dist < 0.35 || dist > 24) return null
-      return { point: hit.point, room: rm, dist }
+      return { point: hit.point, room: rm, dist, lift }
     }
     return null
   }
@@ -1590,7 +1610,7 @@ export function createScene(host, project, {
       const env = floorEnvelope(active.level)
       interior.eyeX = clamp(interior.eyeX, env.minX, env.maxX)
       interior.eyeZ = clamp(interior.eyeZ, env.minZ, env.maxZ)
-      interior.eyeY = clamp(interior.eyeY, active.elev + 0.35, active.elev + active.data.height - 0.18)
+      interior.eyeY = clamp(interior.eyeY, active.elev + 0.35, active.elev + headroom(active))
     }
     const desiredField = idealField(active) / interior.zoom
     interior.field = travel < 0.98 ? desiredField : lerp(interior.field, desiredField, 0.14)
@@ -1785,7 +1805,7 @@ export function createScene(host, project, {
       const dt = Math.min(0.05, lastWalkTime ? Math.max(0.004, (now - lastWalkTime) / 1000) : 0.016)
       lastWalkTime = now
       if (active && travel > 0.5) {
-        const step = 3.0 * dt
+        const step = 3.0 * dt, stood = active.elev + raised(active, interior.eyeX, interior.eyeZ)
         const fwdX = -Math.sin(interior.yaw), fwdZ = -Math.cos(interior.yaw)
         const rightX = Math.cos(interior.yaw), rightZ = -Math.sin(interior.yaw)
         if (heldWalk.has('KeyW')) { interior.eyeX += fwdX * step; interior.eyeZ += fwdZ * step }
@@ -1796,14 +1816,17 @@ export function createScene(host, project, {
         interior.eyeX = clamp(interior.eyeX, env.minX, env.maxX)
         interior.eyeZ = clamp(interior.eyeZ, env.minZ, env.maxZ)
         const crossed = findRoomAt(interior.eyeX, interior.eyeZ, active.level)
+        // 走上台阶或跨进不同标高的房间时，视线跟着脚下升降。
+        const ground = crossed || active
+        interior.eyeY += ground.elev + raised(ground, interior.eyeX, interior.eyeZ) - stood
         if (crossed && crossed !== active) {
           active = target = crossed
-          interior.eyeY = clamp(interior.eyeY, crossed.elev + 0.35, crossed.elev + crossed.data.height - 0.18)
+          interior.eyeY = clamp(interior.eyeY, crossed.elev + 0.35, crossed.elev + headroom(crossed))
           rebuildPortals(crossed)
-          onRoomCross?.(crossed.data.id, 'walk')
+          moved(crossed, 'walk')
         }
         const minY = active.elev + 0.35
-        const maxY = active.elev + active.data.height - 0.18
+        const maxY = active.elev + headroom(active)
         if (heldWalk.has('KeyE')) {
           interior.eyeY = Math.min(maxY, interior.eyeY + 1.25 * dt)
           if (interior.eyeY >= maxY - 0.02 && now >= floorHold.cooldownUntil) {
@@ -1959,8 +1982,8 @@ export function createScene(host, project, {
       const targetHit = raycastFloorTarget(event)
       if (targetHit) {
         const { point, room: rm, dist } = targetHit
-        const toY = rm.elev + Math.min(1.55, rm.data.height * 0.58)
-        rippleMesh.position.set(point.x, rm.elev + 0.022, point.z)
+        const lift = raised(rm, point.x, point.z), toY = rm.elev + lift + eyeHeight(rm)
+        rippleMesh.position.set(point.x, rm.elev + lift + 0.022, point.z)
         rippleAnim = { start: performance.now(), duration: 420 }
         const changed = rm !== active
         startGlideTo(rm, point.x, toY, point.z, changed ? 'walk' : 'move', {

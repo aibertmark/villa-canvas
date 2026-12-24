@@ -103,6 +103,20 @@ test('错层踏步可连续上下，挡墙、玻璃护栏和侧板不可翻越',
   assert.ok(nav.move([1.4,-1.26],-1,2,0)[0]<2.2,'踏步侧面被玻璃侧板挡住')
 })
 
+test('入户台阶：两级踏步接平台，正面能走上去，侧面只能逐级跨',()=>{
+  const p=visualModel({rooms:[
+    {id:'hall',name:'厅',x:0,z:-4,width:6,depth:4,height:3,level:1,elevation:0,kind:'living',openings:[],openWalls:[2],customFurnished:true},
+    {id:'yard',name:'院',x:0,z:0,width:6,depth:4,height:1.7,level:1,elevation:-.45,kind:'courtyard',openings:[],openWalls:[0],customFurnished:true}],routes:[],
+    items:[{id:'a',room:'yard',name:'入户平台',position:[.77,0,.6],size:[1.46,.45,1.2]},
+      {id:'b',room:'yard',name:'错层踏步 入户台阶',position:[.77,0,1.5],rotation:[0,Math.PI,0],size:[1.46,.45,.6]}]})
+  const nav=navigation(p)
+  const top=nav.move([.8,3],1,0,-4)
+  assert.equal(nav.inRoom(top,1).id,'hall')
+  assert.equal(nav.floor([.8,.6],1),0)
+  assert.ok(nav.move([2.2,1.7],1,-1.4,0)[0]<1,'最低一级可从侧面跨上')
+  assert.ok(nav.move([2.2,.6],1,-1.4,0)[0]>1.4,'平台侧面高 0.45 米，跨不上去')
+})
+
 test('门扇样式决定推拉：玻璃为推拉，木门与铁艺即使很宽也是平开',async()=>{
   const {slidingDoor}=await import('../src/walk.js')
   assert.equal(slidingDoor({width:.9,swing:'in'}),false)
