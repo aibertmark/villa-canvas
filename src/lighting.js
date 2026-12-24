@@ -122,7 +122,7 @@ export function roomLighting(room) {
       light.color.setHex(color)
       light.intensity=(1.4-daylight*.85)*factor*soft
     }
-    for(const beam of beams) beam.material.uniforms.power.value=.057*daylight
+    for(const beam of beams) beam.material.uniforms.power.value=.057*daylight*(controls?.beam??1)
   }
 }
 
@@ -312,7 +312,7 @@ export function walkLighting({renderer,scene,camera,quality,settings,entries,mes
   }
 
   return {
-    draw(room,daylight,night,xr) {
+    draw(room,daylight,night,xr,study=null) {
       const next=xr?'standard':quality.value==='photo'?'high':quality.value
       if(room!==active||next!==level) change(room,next)
       if(!xr) {
@@ -320,10 +320,10 @@ export function walkLighting({renderer,scene,camera,quality,settings,entries,mes
         if(renderer.getPixelRatio()!==scale) renderer.setPixelRatio(scale)
       }
       renderer.toneMappingExposure=level==='standard'?exposure:night?1.14:.86
-      scene.background=panorama && level!=='standard' && !night?panorama:background
+      scene.background=panorama && level!=='standard' && !night && !study?panorama:background
       scene.backgroundIntensity=scene.background===background?backgroundPower:.72
       scene.backgroundRotation.y=scene.background===background?rotation:1.2
-      if(scene.background===background) background.setHex(night?0x1a2937:0xc6deeb)
+      if(scene.background===background) background.set(study?study.backdrop:night?0x1a2937:0xc6deeb)
       field?.update(daylight)
       if(probe) {
         scene.environment=probe

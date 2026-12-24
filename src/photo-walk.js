@@ -2,8 +2,22 @@
 import * as T from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
+import { photoSun } from './sunlight.js'
 
-const root = '/photo/', PARTS = 40, BODIES = 8, LAMPS = 4, CUTS = 12
+const root = '/photo/', PARTS = 40, BODIES = 8, LAMPS = 4, CUTS = 12, SHADOW = 4096
+const RAD = Math.PI / 180
+
+/** Unit vector towards the sun in project axes, from [azimuth, altitude] in degrees. Azimuth 0 is up on the plan. */
+export const sunVector = ([azimuth, altitude]) => {
+  const flat = Math.cos(altitude * RAD)
+  return new T.Vector3(Math.sin(azimuth * RAD) * flat, Math.sin(altitude * RAD), -Math.cos(azimuth * RAD) * flat)
+}
+
+/** How much of each baked bounce belongs to a sun standing at `at`. Exact on a baked direction, smooth in between. */
+export function sunWeights(baked, at) {
+  const near = baked.map(d => Math.max(1e-5, d.angleTo(at)) ** -4), sum = near.reduce((a, b) => a + b, 0)
+  return near.map(w => w / sum)
+}
 
 export async function photoManifest() {
   try {
@@ -31,6 +45,16 @@ async function lightTexture(info) {
   map.minFilter = mips.length > 1 ? T.LinearMipmapLinearFilter : T.LinearFilter
   map.magFilter = T.LinearFilter
   map.anisotropy = 4
+  map.needsUpdate = true
+  return map
+}
+
+// The same view under every baked sun direction, one layer each.
+async function lightLayers(info) {
+  const map = new T.DataArrayTexture(new Uint32Array(await bytes(info.file)), info.w, info.h, info.layers)
+  map.format = T.RGBFormat
+  map.type = T.UnsignedInt5999Type
+  map.minFilter = map.magFilter = T.LinearFilter
   map.needsUpdate = true
   return map
 }
@@ -178,6 +202,8 @@ export function photoWalk({ renderer, info, failed }) {
     covers: id => !!setOf(id),
     // Night and dimming need lamplight baked apart from the sunset.
     dims: id => !!setOf(id)?.lamp,
+    // The sun moves only in areas baked with one bounce per direction.
+    follows: id => !!setOf(id)?.suns,
     bakedAt: id => setOf(id)?.rooms[id].light,
     // True when the baked picture for this room can be drawn now. Starts loading it otherwise.
     ready(id) {
@@ -212,6 +238,13 @@ export function photoWalk({ renderer, info, failed }) {
   }
 }
 
+/** The sunlight study's value as light for the photo, or null when the study is off. */
+export function photoStudy(study) {
+  if (!study) return null
+  const { x, y, z } = study.direction
+  return { at: new T.Vector3(x, Math.max(.01, y), z).normalize(), ...photoSun(study.altitude) }
+}
+
 // Lamps were baked at each room's initial setting: express the current one as a multiple of it.
 export function roomBalance(now, baked, { kelvinToColor, curtained = false }) {
   const level = s => s.down * .4 + s.cove * .35 + s.main * .25
@@ -238,6 +271,8 @@ function photoArea({ renderer, info, lut }) {
     uCutN: { value: 0 }, uCuts: { value: Array.from({ length: CUTS }, () => new T.Vector4()) }, uCutY: { value: Array.from({ length: CUTS }, () => new T.Vector3()) },
     uHole: { value: new T.Vector4() }, uHoleWay: { value: new T.Vector3(0, 0, 2) },
     uSky: { value: new T.Vector3(1, 1, 1) }, uOutside: { value: new T.Vector3(1, 1, 1) },
+    uSunAt: { value: new T.Vector3() }, uSunLight: { value: new T.Vector3() }, uSunMap: { value: null }, uSunView: { value: new T.Matrix4() },
+    uSkyK: { value: new T.Vector3(1, 1, 1) }, uSunRGB: { value: new T.Vector3() }, uSunW: { value: new Array(info.suns?.length || 0).fill(0) },
     uLamps: { value: 0 }, uLampAt: { value: Array.from({ length: LAMPS }, () => new T.Vector4()) }, uLampColor: { value: Array.from({ length: LAMPS }, () => new T.Vector3()) }
   }
   const parts = movingParts(uniforms), hung = new Map()
@@ -246,7 +281,7 @@ function photoArea({ renderer, info, lut }) {
   mirrorCamera.matrixAutoUpdate = false
   let closed = false, target, mirror, bloomA, bloomB
 
-  function patch(material, group, map, lampMap) {
+  function patch(material, group, map, lampMap, fan, bounce) {
     // Group X: things without baked light (drawn curtains). They take their light from the room probe.
     const vertex = group[0] === 'V', live = group === 'X', glass = group === 'G', floor = mirrors.some(m => material.name.includes(m[1])), brass = !live && !glass && /brass/i.test(material.name)
     const seeThrough = glass || material.transmission > 0 || /glass|cristal/i.test(material.name)
@@ -254,15 +289,20 @@ function photoArea({ renderer, info, lut }) {
     if (live) ; else if (seeThrough) Object.assign(material, { transparent: true, depthWrite: false, metalness: 0, roughness: .03, opacity: 1 })
     else if (/亚麻/.test(material.name)) Object.assign(material, { transparent: true, opacity: .8, side: T.DoubleSide, forceSinglePass: true })
     else if (material.transparent) Object.assign(material, { transparent: false, alphaTest: .45 })
+    // Leaves and sheer curtains let sun through to their shaded side.
+    const sheer = /亚麻/.test(material.name), leafy = /foliage|[叶瓣枫草]|灌木|maple/i.test(material.name)
+    if (leafy) material.roughness = 1 // glossy leaves turn a clipped bush into a glass ball
+    const soft = live ? .4 : sheer ? .55 : leafy ? .45 : 0, sunny = info.suns && !seeThrough
     const lm = { value: map }, own = { value: lampMap }, outside = group === 'C' || group === 'Vo'
     material.onBeforeCompile = shader => {
-      Object.assign(shader.uniforms, uniforms, { uLight: lm, uOwn: own })
-      shader.vertexShader = (vertex ? 'attribute vec4 _light,_lamp;varying vec3 vLight,vOwn;' : live ? '' : 'attribute vec2 lmuv;varying vec2 vLm;') + `attribute float part;uniform mat4 uMove[${PARTS}];varying float vMoved;varying vec3 vWp;\n` +
+      Object.assign(shader.uniforms, uniforms, { uLight: lm, uOwn: own }, vertex && fan && { uFan: { value: fan } }, bounce && { uBounce: { value: bounce } })
+      shader.vertexShader = (vertex ? 'attribute vec4 _light,_lamp;varying vec3 vLight,vOwn;' + (fan ? `attribute float _vid;uniform highp sampler2DArray uFan;uniform float uSunW[${info.suns.length}];uniform vec3 uSkyK,uSunRGB;` : '') : live ? '' : 'attribute vec2 lmuv;varying vec2 vLm;') + `attribute float part;uniform mat4 uMove[${PARTS}];varying float vMoved;varying vec3 vWp;\n` +
         shader.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
           vec4 placed=modelMatrix*vec4(transformed,1.);
           vMoved=0.;
           if(part>.5){vec4 rest=placed;placed=uMove[int(part+.5)]*placed;vMoved=min(1.,length(placed.xyz-rest.xyz)*12.);mvPosition=viewMatrix*placed;gl_Position=projectionMatrix*mvPosition;}
-          vWp=placed.xyz;` + (vertex ? 'vLight=_light.rgb*_light.rgb*_light.rgb*20.;vOwn=_lamp.rgb*_lamp.rgb*_lamp.rgb*20.;' : live ? '' : 'vLm=lmuv;'))
+          vWp=placed.xyz;` + (vertex ? 'vLight=_light.rgb*_light.rgb*_light.rgb*20.;' + (fan ? `{ivec2 cell=ivec2(int(_vid)%${fan.image.width},int(_vid)/${fan.image.width});vec3 bounce=vec3(0.);
+          for(int i=0;i<${info.suns.length};i++) if(uSunW[i]>.0005) bounce+=uSunW[i]*texelFetch(uFan,ivec3(cell,i),0).rgb;vLight=vLight*uSkyK+bounce*uSunRGB;}` : '') + 'vOwn=_lamp.rgb*_lamp.rgb*_lamp.rgb*20.;' : live ? '' : 'vLm=lmuv;'))
         .replace('#include <defaultnormal_vertex>', `#include <defaultnormal_vertex>
           if(part>.5){mat3 view=mat3(viewMatrix),turn=view*mat3(uMove[int(part+.5)])*transpose(view);
           transformedNormal=turn*transformedNormal;
@@ -271,7 +311,7 @@ function photoArea({ renderer, info, lut }) {
           #endif
           }`)
         .replace('#include <color_vertex>', '#include <color_vertex>\n#ifdef USE_COLOR_ALPHA\nvColor.rgb*=vColor.rgb;vColor.a=1.;\n#elif defined(USE_COLOR)\nvColor*=vColor;\n#endif')
-      const light = glass ? 'vec3(0.)' : live ? '(mirrored(normal,normal,1.)*.75+mirrored(-normal,-normal,1.)*.35)' : vertex ? 'vLight' : 'texture2D(uLight,vLm).rgb'
+      const light = glass ? 'vec3(0.)' : live ? '(mirrored(normal,normal,1.)*.75+mirrored(-normal,-normal,1.)*.35)' : vertex ? 'vLight' : bounce ? '(texture2D(uLight,vLm).rgb*uSkyK+texture2D(uBounce,vLm).rgb)' : 'texture2D(uLight,vLm).rgb'
       const lamp = glass || live ? '' : vertex ? 'vOwn' : lampMap ? 'texture2D(uOwn,vLm).rgb' : 'vec3(0.)'
       // Seen from above, walls are cut at sill height and everything else below the ceiling, room by room.
       const height = group === 'Vo' ? '' : `if(uCutN>0){vec3 cut=uCutY[0];float far=1e9,in0=1.;
@@ -282,8 +322,17 @@ function photoArea({ renderer, info, lut }) {
         .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n' + height)
         .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n' + (group === 'A' && !seeThrough ? 'if(uCutN>0&&!gl_FrontFacing) gl_FragColor=vec4(vec3(.62,.58,.52)*mix(.3,1.,min(1.,uOutside.x))/uGain,1.);' : ''))
         .replace('#include <envmap_physical_pars_fragment>', '#include <envmap_physical_pars_fragment>\n' + common(probes.length) +
-          (vertex ? 'varying vec3 vLight,vOwn;' : live ? '' : 'varying vec2 vLm;uniform sampler2D uLight,uOwn;') + 'uniform vec3 uOutside,uHoleWay;uniform vec4 uHole;' + `uniform int uCutN;uniform vec4 uCuts[${CUTS}];uniform vec3 uCutY[${CUTS}];` + 'uniform sampler2D uMirror;uniform vec2 uSize;uniform float uMirrorOn,uPlane,uGain;' +
-          `varying float vMoved;uniform int uBodies,uLamps;uniform vec3 uBody0[${BODIES}],uBody1[${BODIES}],uLampColor[${LAMPS}];uniform float uBodyGlow[${BODIES}];uniform vec4 uLampAt[${LAMPS}];`)
+          (vertex ? 'varying vec3 vLight,vOwn;' : live ? '' : 'varying vec2 vLm;uniform sampler2D uLight,uOwn;' + (bounce ? 'uniform sampler2D uBounce;uniform vec3 uSkyK;' : '')) + 'uniform vec3 uOutside,uHoleWay;uniform vec4 uHole;' + `uniform int uCutN;uniform vec4 uCuts[${CUTS}];uniform vec3 uCutY[${CUTS}];` + 'uniform sampler2D uMirror;uniform vec2 uSize;uniform float uMirrorOn,uPlane,uGain;' +
+          `varying float vMoved;uniform int uBodies,uLamps;uniform vec3 uBody0[${BODIES}],uBody1[${BODIES}],uLampColor[${LAMPS}];uniform float uBodyGlow[${BODIES}];uniform vec4 uLampAt[${LAMPS}];` + (sunny ? `
+          uniform vec3 uSunAt,uSunLight;uniform mat4 uSunView;uniform highp sampler2DShadow uSunMap;
+          // One-texel steps weighted 1-2-1 cancel the two-texel weave of the sheer curtains.
+          float sunlit(vec3 n){
+            vec3 q=(uSunView*vec4(vWp+n*.014+uSunAt*.006,1.)).xyz;
+            if(any(lessThan(q,vec3(0.)))||any(greaterThan(q,vec3(1.)))) return 1.;
+            float s=0.;
+            for(int x=-1;x<=1;x++) for(int y=-1;y<=1;y++) s+=float((2-abs(x))*(2-abs(y)))*texture(uSunMap,vec3(q.xy+vec2(x,y)*${(1 / SHADOW).toFixed(7)},q.z));
+            return s/16.;
+          }` : ''))
         .replace('#include <lights_fragment_maps>', `
           vec3 up=normalize((viewMatrix*vec4(-.25,.75,.6,0.)).xyz);
           float relief=clamp(1.+1.1*(dot(normal,up)-dot(nonPerturbedNormal,up)),.45,1.6);
@@ -301,10 +350,21 @@ function photoArea({ renderer, info, lut }) {
           for(int i=0;i<uLamps;i++){vec3 to=uLampAt[i].xyz-vWp;float d2=dot(to,to)+.004;vec3 l=(viewMatrix*vec4(to,0.)).xyz/sqrt(d2);
             float cone=uLampAt[i].w>.5?smoothstep(.35,.8,to.y/sqrt(d2)):1.;
             lit+=uLampColor[i]*max(dot(normal,l),0.)*cone*smoothstep(4.,1.,d2)/d2/uGain;}
+          float beam=0.;
+          ${sunny ? `if(uSunLight.r>1e-4){
+            vec3 way=inverseTransformDirection(nonPerturbedNormal,viewMatrix);float face=dot(way,uSunAt);
+            beam=${soft ? '' : 'face<=0.?0.:'}sunlit(face<0.?-way:way);
+            if(beam>0.){
+              IncidentLight ray;ray.direction=normalize((viewMatrix*vec4(uSunAt,0.)).xyz);ray.color=uSunLight*beam*smoothstep(0.,.06,face);ray.visible=true;
+              if(face>0.) RE_Direct(ray,geometryPosition,geometryNormal,geometryViewDir,geometryClearcoatNormal,material,reflectedLight);
+              ${soft ? `irradiance+=uSunLight*beam*max(0.,-face)*${soft.toFixed(2)};` : ''}
+            }
+            beam*=abs(face)*uSunLight.r*RECIPROCAL_PI;
+          }` : ''}
           irradiance+=lit*PI*relief;
           // A probe cannot see what stands on the surface, so reflections fade where no light arrives. Metals bake no light.
-          float open=mix(smoothstep(0.,.2,max(lit.r,max(lit.g,lit.b))*uGain),1.,step(.5,metalnessFactor));
-          radiance+=mirrored(normal,geometryViewDir,material.roughness)*open;
+          float open=mix(smoothstep(0.,.2,(max(lit.r,max(lit.g,lit.b))+beam)*uGain),1.,step(.5,metalnessFactor));
+          radiance+=mirrored(normal,geometryViewDir,material.roughness)*open${leafy ? '*.25' : ''};
           ${floor ? 'if(uMirrorOn>.5&&abs(vWp.y-uPlane)<.02) radiance=textureLod(uMirror,vec2(gl_FragCoord.x/uSize.x,1.-gl_FragCoord.y/uSize.y),2.6).rgb;' : ''}`)
       shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
           {vec3 day,lamp;balance(day,lamp);totalEmissiveRadiance*=lamp;}`)
@@ -312,10 +372,10 @@ function photoArea({ renderer, info, lut }) {
           float fr=.04+.96*pow(1.-clamp(abs(dot(normal,geometryViewDir)),0.,1.),5.);
           gl_FragColor=vec4(mirrored(normal,geometryViewDir,.03),clamp(fr,0.,1.)*.85+.015);`)
     }
-    material.customProgramCacheKey = () => ['photo', probes.length, live ? 'X' : outside ? 'O' + group[0] : group[0], !!lampMap, floor, brass, seeThrough].join()
+    material.customProgramCacheKey = () => ['photo', probes.length, live ? 'X' : outside ? 'O' + group[0] : group[0], !!lampMap, floor, brass, seeThrough, sunny, soft, !!fan, !!bounce].join()
   }
 
-  async function group(name, map, lampMap) {
+  async function group(name, map, lampMap, fan, bounce) {
     const gltf = await new GLTFLoader().loadAsync(root + info.id + '_' + name + '.glb')
     if (closed) return free(gltf.scene)
     const seen = new Set(), channel = info.lm[name]
@@ -325,7 +385,7 @@ function photoArea({ renderer, info, lut }) {
       o.userData.baked = true
       const g = o.geometry
       if (channel >= 0) g.setAttribute('lmuv', g.getAttribute(channel ? 'uv' + channel : 'uv'))
-      if (!seen.has(o.material)) { seen.add(o.material); patch(o.material, name, map, lampMap) }
+      if (!seen.has(o.material)) { seen.add(o.material); patch(o.material, name, map, lampMap, fan, bounce) }
       for (const k of ['map', 'normalMap', 'roughnessMap']) if (o.material[k]) o.material[k].anisotropy = 8
       if (name === 'G') o.renderOrder = 3
       else if (o.material.transparent) o.renderOrder = 2
@@ -337,7 +397,8 @@ function photoArea({ renderer, info, lut }) {
 
   const sky = new T.Mesh(new T.SphereGeometry(300, 32, 16), new T.ShaderMaterial({
     side: T.BackSide, depthWrite: false, uniforms: { map: { value: null }, tint: uniforms.uSky },
-    vertexShader: 'varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+    // Always at the far end of the view, however short the caller's camera is.
+    vertexShader: 'varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);gl_Position.z=gl_Position.w*.999999;}',
     fragmentShader: `uniform sampler2D map;uniform vec3 tint;varying vec3 d;void main(){vec3 n=normalize(d);
       gl_FragColor=vec4(textureLod(map,vec2(.5+atan(n.x,-n.z)/6.2831853,.5-asin(clamp(n.y,-1.,1.))/3.14159265),0.).rgb*tint,1.);}`
   }))
@@ -361,17 +422,128 @@ function photoArea({ renderer, info, lut }) {
 
   const mix = pass('uniform sampler2D whole,lamp;uniform vec3 day,lit;void main(){vec3 a=texture2D(whole,vUv).rgb,b=texture2D(lamp,vUv).rgb;gl_FragColor=vec4(a*day+b*lit,1.);}',
     { whole: { value: null }, lamp: { value: null }, day: { value: null }, lit: { value: null } })
-  const blends = [], names = Object.keys(info.rooms), one = new T.Vector3(1, 1, 1), want = new T.Vector3()
-  let settled = false, dusk = null
+  const blends = [], folds = [], bounces = {}, views = [], names = Object.keys(info.rooms), one = new T.Vector3(1, 1, 1), want = new T.Vector3()
+  let settled = false, stale = true, dusk = null
+
+  // ---- The sun ----
+  // One bounce map per sun direction is folded into a single map per group whenever the sun moves. Skylight stays
+  // apart in its own, finer map. Reflections fold both.
+  // Direct sun is not baked: every surface looks it up in a shadow map drawn from the same photo geometry.
+  const compass = (info.suns || []).map(sunVector), home = info.home && { at: sunVector(info.home.at), beam: info.home.color, sky: [1, 1, 1], expose: 0, dark: null }
+  const fold = info.suns && pass(`uniform sampler2D base;uniform highp sampler2DArray fan;uniform vec3 sky,sun;uniform float w[${compass.length}];
+    void main(){vec3 b=vec3(0.);for(int i=0;i<${compass.length};i++) if(w[i]>.0005) b+=w[i]*texture(fan,vec3(vUv,float(i))).rgb;
+    gl_FragColor=vec4(texture2D(base,vUv).rgb*sky+b*sun,1.);}`, { base: { value: null }, fan: { value: null }, sky: uniforms.uSkyK, sun: uniforms.uSunRGB, w: uniforms.uSunW })
+  const sunCamera = new T.OrthographicCamera(), casters = [], shade3 = new T.Scene(), reach = new T.Box3(), away = new T.Box3()
+  let shell, sunTarget, pmrem, sunKey = '', shadowKey = '', shadowTime = 0
+
+  const black = new T.DataTexture(new Uint8Array(4), 1, 1)
+  black.needsUpdate = true
+  function foldInto(target, base, fan) {
+    fold.uniforms.base.value = base || black
+    fold.uniforms.fan.value = fan
+    shade(fold, target)
+  }
+
+  function followSun(sun) {
+    const { at, beam, sky } = sun || home, key = [...at.toArray(), ...beam, ...sky].map(v => v.toFixed(4)).join()
+    if (key !== sunKey) {
+      sunKey = key
+      uniforms.uSunAt.value.copy(at)
+      uniforms.uSkyK.value.fromArray(sky)
+      uniforms.uSunRGB.value.fromArray(beam)
+      sunWeights(compass, at).forEach((w, i) => { uniforms.uSunW.value[i] = w })
+      for (const f of folds) foldInto(f.target, null, f.fan)
+      for (const v of views) v.old = true
+    }
+    // Reflections follow one room per frame.
+    const next = views.find(v => v.old)
+    if (next) {
+      foldInto(next.flat, next.base, next.fan)
+      pmrem.fromEquirectangular(next.flat.texture, next.env)
+      next.old = false
+      stale = true
+    }
+    return !next
+  }
+
+  const depthOf = (map, veil) => new T.ShaderMaterial({ side: T.DoubleSide, uniforms: { uMove: uniforms.uMove, map: { value: map } },
+    vertexShader: `attribute float part;uniform mat4 uMove[${PARTS}];varying vec2 vUv;void main(){vUv=uv;vec4 p=modelMatrix*vec4(position,1.);if(part>.5)p=uMove[int(part+.5)]*p;gl_Position=projectionMatrix*viewMatrix*p;}`,
+    // Sheer cloth passes a quarter of the sun straight through.
+    fragmentShader: `uniform sampler2D map;varying vec2 vUv;void main(){${map ? 'if(texture2D(map,vUv).a<.45) discard;' : ''}${veil ? 'ivec2 c=ivec2(gl_FragCoord.xy);if(c.x%2==0&&c.y%2==0) discard;' : ''}gl_FragColor=vec4(1.);}` })
+  const solid = depthOf(null, false), veiled = depthOf(null, true), cut = new Map()
+
+  // Shadows change only when the sun, a door or a curtain moves.
+  function castSun(now) {
+    let key = sunKey + casters.length
+    for (const m of uniforms.uMove.value) { const e = m.elements; if (e[12] || e[13] || e[14] || e[0] !== 1) key += ',' + ((e[12] + e[13] * 3 + e[14] * 7 + e[0] * 11 + e[8] * 13) * 1000 | 0) }
+    for (const twin of hung.values()) if (twin.visible) key += ';' + twin.id + ',' + [0, 2, 5, 8, 12, 13, 14].map(i => twin.matrixWorld.elements[i] * 1000 | 0)
+    if (key === shadowKey || !casters.length) return true
+    if (sunTarget && now - shadowTime < 45) return false
+    shadowKey = key; shadowTime = now
+    if (!sunTarget) {
+      sunTarget = new T.WebGLRenderTarget(SHADOW, SHADOW, { generateMipmaps: false, minFilter: T.NearestFilter, magFilter: T.NearestFilter, type: T.UnsignedByteType, format: T.RedFormat })
+      sunTarget.depthTexture = Object.assign(new T.DepthTexture(SHADOW, SHADOW, T.UnsignedIntType), { minFilter: T.LinearFilter, magFilter: T.LinearFilter, compareFunction: T.LessEqualCompare })
+      uniforms.uSunMap.value = sunTarget.depthTexture
+    }
+    // Line the map up with the long side of the building, so its texels are spent where the rooms are.
+    const at = uniforms.uSunAt.value, size = reach.getSize(new T.Vector3()), long = size.z > size.x ? new T.Vector3(0, 0, 1) : new T.Vector3(1, 0, 0)
+    const x = long.addScaledVector(at, -long.dot(at)).normalize(), y = new T.Vector3().crossVectors(at, x)
+    sunCamera.matrixAutoUpdate = false
+    sunCamera.matrixWorldAutoUpdate = false
+    sunCamera.matrixWorld.makeBasis(x, y, at)
+    sunCamera.matrixWorldInverse.copy(sunCamera.matrixWorld).invert()
+    const seen = reach.clone().applyMatrix4(sunCamera.matrixWorldInverse), all = away.clone().union(reach).applyMatrix4(sunCamera.matrixWorldInverse)
+    Object.assign(sunCamera, { left: seen.min.x, right: seen.max.x, bottom: seen.min.y, top: seen.max.y, near: -all.max.z - .5, far: -seen.min.z + .5 })
+    sunCamera.updateProjectionMatrix()
+    uniforms.uSunView.value.makeTranslation(.5, .5, .5).multiply(new T.Matrix4().makeScale(.5, .5, .5)).multiply(sunCamera.projectionMatrix).multiply(sunCamera.matrixWorldInverse)
+    const twins = [...hung.values()].filter(t => t.visible).map(t => {
+      const m = new T.Mesh(t.geometry, t.material.transparent ? veiled : solid)
+      m.matrixAutoUpdate = m.matrixWorldAutoUpdate = m.frustumCulled = false
+      m.matrixWorld.copy(t.matrixWorld)
+      return m
+    })
+    for (const { mesh, source } of casters) if (source) mesh.geometry = source.geometry
+    if (twins.length) shade3.add(...twins)
+    const map = uniforms.uSunMap.value
+    uniforms.uSunMap.value = null
+    renderer.setRenderTarget(sunTarget)
+    renderer.clear()
+    renderer.render(shade3, sunCamera)
+    uniforms.uSunMap.value = map
+    shade3.remove(...twins)
+    return true
+  }
+
+  function cast(root, own) {
+    root.traverse(o => {
+      if (!o.isMesh) return
+      const m = o.material, name = m.name || ''
+      if (own && m.transparent && !/亚麻/.test(name)) return
+      let material = solid
+      if (/亚麻/.test(name)) material = veiled
+      else if (m.alphaTest && m.map) { if (!cut.has(m.map)) cut.set(m.map, depthOf(m.map, false)); material = cut.get(m.map) }
+      const mesh = new T.Mesh(o.geometry, material)
+      mesh.matrixAutoUpdate = mesh.matrixWorldAutoUpdate = mesh.frustumCulled = false
+      mesh.matrixWorld.copy(o.matrixWorld)
+      o.geometry.boundingBox || o.geometry.computeBoundingBox()
+      const box = o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld)
+      if (own) reach.union(box)
+      else away.union(box)
+      casters.push({ mesh, source: own ? o : null })
+      shade3.add(mesh)
+    })
+  }
 
   // Moonlight stands in for the sun at night: the same directions, faint and blue.
   function balance(light) {
     if (!info.lamp) return 0
-    const night = light?.night ? 1 : 0, step = dusk === null ? 1 : .08
+    const night = light?.night && !light.sun ? 1 : 0, step = dusk === null ? 1 : .08
     dusk = dusk === null ? night : dusk + (night - dusk) * step
     if (Math.abs(night - dusk) < .002) dusk = night
     const moon = (k, r, g, b) => want.set(1 + (r - 1) * night, 1 + (g - 1) * night, 1 + (b - 1) * night).multiplyScalar(k)
-    let moved = dusk === null || !settled
+    let moved = stale
+    stale = false
+    const sun = light?.sun
     const ease = (v, to) => {
       const far = v.distanceTo(to)
       if (far < 1e-5) return
@@ -385,7 +557,9 @@ function photoArea({ renderer, info, lut }) {
       ease(uniforms.uLit.value[i], lamp)
     })
     ease(uniforms.uOutside.value, moon(1, .020, .027, .044))
-    ease(uniforms.uSky.value, moon(1, .010, .015, .022))
+    // The view outside was baked once, at the fixed sun. Its brightness and colour follow the hour.
+    if (sun) ease(uniforms.uSky.value, want.set(...sun.sky.map((k, i) => k * .6 + sun.beam[i] / info.home.color[i] * .4)))
+    else ease(uniforms.uSky.value, moon(1, .010, .015, .022))
     if (moved) for (const b of blends) {
       Object.assign(mix.uniforms.whole, { value: b.whole }); mix.uniforms.lamp.value = b.lamp
       mix.uniforms.day.value = uniforms.uDay.value[b.i]; mix.uniforms.lit.value = uniforms.uLit.value[b.i]
@@ -397,22 +571,40 @@ function photoArea({ renderer, info, lut }) {
 
   const loading = (async () => {
     const has = k => info.groups.includes(k), maplike = ['A', 'B', 'C'].filter(has)
+    const fans = Object.fromEntries(await Promise.all(Object.entries(info.tex).filter(([k]) => /^sun_|_sun$/.test(k)).map(async ([k, v]) => [k, await lightLayers(v)])))
+    owned.push(...Object.values(fans))
     const [far, table, ...maps] = await Promise.all([lightTexture(info.tex.far), bytes(lut.file), ...maplike.map(k => lightTexture(info.tex['lm_' + k] || info.tex[k])), ...probes.map(p => lightTexture(info.tex[p.tex])),
       ...(info.lamp ? [...maplike.map(k => info.tex['lamp_' + k] ? lightTexture(info.tex['lamp_' + k]) : null), ...probes.map(p => lightTexture(info.tex[p.tex + '_lamp']))] : [])])
     owned.push(far, ...maps.filter(Boolean))
     if (closed) return release()
-    const light = Object.fromEntries(maplike.map((k, i) => [k, maps[i]])), views = maps.slice(maplike.length, maplike.length + probes.length)
+    const light = Object.fromEntries(maplike.map((k, i) => [k, maps[i]])), pictures = maps.slice(maplike.length, maplike.length + probes.length)
     const extra = maps.slice(maplike.length + probes.length), own = Object.fromEntries(maplike.map((k, i) => [k, extra[i]])), lampViews = extra.slice(maplike.length)
+    for (const k of maplike) if (fans['sun_' + k]) {
+      const { width, height } = fans['sun_' + k].image
+      const target = new T.WebGLRenderTarget(width, height, { type: T.HalfFloatType, depthBuffer: false, generateMipmaps: true, minFilter: T.LinearMipmapLinearFilter, magFilter: T.LinearFilter, anisotropy: 4 })
+      owned.push(target)
+      folds.push({ target, fan: fans['sun_' + k] })
+      bounces[k] = target.texture
+    }
     far.wrapS = T.RepeatWrapping
     sky.material.uniforms.map.value = far
     const cube = new T.Data3DTexture(new Uint16Array(table), lut.n, lut.n, lut.n)
     Object.assign(cube, { format: T.RGBAFormat, type: T.HalfFloatType, minFilter: T.LinearFilter, magFilter: T.LinearFilter, needsUpdate: true })
     grade.uniforms.lut.value = cube
     owned.push(cube)
-    const pm = new T.PMREMGenerator(renderer)
-    views.forEach((view, i) => {
+    const pm = pmrem = new T.PMREMGenerator(renderer)
+    pictures.forEach((view, i) => {
+      const fan = fans[probes[i].tex + '_sun']
       const [whole, lamp] = [view, lampViews[i]].map(v => {
         if (!v) return null
+        if (fan && v === view) {
+          const flat = new T.WebGLRenderTarget(v.image.width, v.image.height, { type: T.HalfFloatType, depthBuffer: false, generateMipmaps: false, minFilter: T.LinearFilter, magFilter: T.LinearFilter })
+          owned.push(v, flat)
+          const env = pm.fromEquirectangular(v)
+          owned.push(env)
+          views.push({ flat, base: v, fan, env, old: true })
+          return env
+        }
         const baked = pm.fromEquirectangular(v)
         v.dispose()
         owned.push(baked)
@@ -426,11 +618,19 @@ function photoArea({ renderer, info, lut }) {
       blends.push({ i, whole: whole.texture, lamp: lamp.texture, mixed })
       uniforms['uProbe' + i].value = mixed.texture
     })
-    pm.dispose()
+    if (info.suns) owned.push(pm)
+    else pm.dispose()
     scene.environment = uniforms.uProbe0.value
-    await Promise.all(['A', 'B', 'G', 'Vi'].filter(has).map(k => group(k, light[k] || null, own[k])))
+    await Promise.all(['A', 'B', 'G', 'Vi'].filter(has).map(k => group(k, light[k] || null, own[k], fans['sun_' + k], bounces[k])))
+    if (info.cast && !closed) {
+      shell = (await new GLTFLoader().loadAsync(root + info.id + '_S.glb')).scene
+      shell.updateMatrixWorld(true)
+      cast(shell, false)
+    }
+    for (const k of ['A', 'B', 'Vi']) if (info.suns && groups[k]) cast(groups[k], true)
     ready.usable = true
-    await Promise.all(['C', 'Vo'].filter(has).map(k => group(k, light[k] || null, own[k])))
+    await Promise.all(['C', 'Vo'].filter(has).map(k => group(k, light[k] || null, own[k], fans['sun_' + k], bounces[k])))
+    for (const k of ['C', 'Vo']) if (info.suns && groups[k] && !closed) cast(groups[k], true)
     if (closed) release()
   })()
 
@@ -543,12 +743,14 @@ function photoArea({ renderer, info, lut }) {
   return {
     id: info.id, ready, loading, scene, parts,
     draw(camera, id, effects) {
-      const above = effects?.above, all = Object.values(info.rooms), room = above ? { exposure: all.reduce((s, r) => s + r.exposure, 0) / all.length } : info.rooms[id] || all[0], toneMapping = renderer.toneMapping, exposure = grade.uniforms.exposure
+      // Open ground under a high sun is far brighter than at the fixed one, so close the lens a little more.
+      const glare = info.home && effects?.light?.sun && info.rooms[id]?.open ? Math.log2(Math.max(1, effects.light.sun.at.y / home.at.y)) * .55 * (1 - effects.light.sun.dark) : 0
+      const above = effects?.above, all = Object.values(info.rooms).filter(r => !r.open), room = above ? { exposure: all.reduce((s, r) => s + r.exposure, 0) / all.length } : info.rooms[id] || all[0], sun = info.suns && effects?.light?.sun, toneMapping = renderer.toneMapping, exposure = grade.uniforms.exposure
       renderer.toneMapping = T.NoToneMapping
       // Eyes adapt to a room whose lamps are down. Sunlit rooms (negative exposure) are bright without them.
-      const night = balance(effects?.light), lamp = info.lamp && effects?.light?.room(id)?.lamp
+      const reflected = info.suns ? followSun(sun) : true, night = balance(effects?.light), lamp = info.lamp && effects?.light?.room(id)?.lamp
       const dim = lamp ? Math.max(0, 1 - Math.max(lamp.x, lamp.y, lamp.z)) : 0
-      const goal = 2 ** (room.exposure + night * .4 + dim * (night > .5 ? 1.1 : room.exposure > 0 ? .9 : 0))
+      const goal = 2 ** (sun ? room.exposure - glare + sun.expose + sun.dark * .4 + dim * (room.exposure > 0 ? .9 + sun.dark * .2 : sun.dark * 1.1) : room.exposure + night * .4 + dim * (night > .5 ? 1.1 : room.exposure > 0 ? .9 : 0))
       // Rooms are exposed like their stills; ease between them as eyes would.
       exposure.value += (goal - exposure.value) * (exposure.value ? .05 : 1)
       const size = renderer.getDrawingBufferSize(new T.Vector2()), mapping = toneMapping, shadows = renderer.shadowMap.needsUpdate
@@ -567,6 +769,8 @@ function photoArea({ renderer, info, lut }) {
       parts.update(effects?.movers, scene, camera)
       hang(effects?.meshes, effects?.hole)
       glow(effects?.glows, camera)
+      const shadowed = info.suns ? castSun(performance.now()) : true
+      if (info.suns) uniforms.uSunLight.value.copy(uniforms.uSunRGB.value).multiply(uniforms.uOutside.value).multiplyScalar(casters.length ? info.home.strength : 0)
       if (room.mirror) reflect(camera, room.mirror[0])
       uniforms.uMirrorOn.value = room.mirror ? 1 : 0
       uniforms.uGain.value = goal
@@ -589,7 +793,7 @@ function photoArea({ renderer, info, lut }) {
       renderer.shadowMap.enabled = wasAuto
       renderer.shadowMap.needsUpdate = shadows
       // Tells a caller that draws on demand whether the picture is still easing towards its final light.
-      return !settled || Math.abs(goal - exposure.value) > goal * .004
+      return !settled || !reflected || !shadowed || Math.abs(goal - exposure.value) > goal * .004
     },
     dispose() { closed = true; release() }
   }
@@ -604,6 +808,8 @@ function photoArea({ renderer, info, lut }) {
   }
   function release() {
     free(scene)
-    for (const t of [...owned, target, mirror, bloomA, bloomB, bright, blur, grade, mix, quad]) t?.dispose()
+    if (shell) free(shell)
+    sunTarget?.depthTexture.dispose()
+    for (const t of [...owned, sunTarget, solid, veiled, ...cut.values(), fold, black, target, mirror, bloomA, bloomB, bright, blur, grade, mix, quad]) t?.dispose()
   }
 }

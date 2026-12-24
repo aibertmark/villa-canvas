@@ -411,7 +411,7 @@ dialog.rc-tour[open]{display:block;position:fixed;inset:0;margin:0;width:100vw;h
 .rt-top,.rt-bottom,.rt-head,.rt-options,.rt-objects,.rt-moods,.rt-transit{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .rt-top,.rt-bottom,.rt-note,.rt-caption,.rc-tour .rt-use{position:absolute;left:50%;transform:translateX(-50%);justify-content:center;width:max-content;max-width:96%}
 .rt-top{top:max(18px,env(safe-area-inset-top))}
-@media(min-width:761px) and (max-width:1020px){.rt-top{left:auto;right:14px;transform:none;max-width:calc(100% - 205px)}}
+@media(min-width:761px) and (max-width:1200px){.rt-top{left:auto;right:14px;transform:none;max-width:calc(100% - 205px)}}
 .rc-tour .rt-quality{border-color:#d6b789;background:#31271fea;color:#fff2d9}
 .rc-tour .rt-quality[data-lighting=baked]{border-color:#9fe6ca}
 .rt-bottom{bottom:max(18px,env(safe-area-inset-bottom));font-size:12px;padding:5px 7px 5px 15px}
@@ -491,3 +491,44 @@ dialog.rc-tour[open]{display:block;position:fixed;inset:0;margin:0;width:100vw;h
 .qa-error{color:#c0392b}
 .qa-ok{color:#2e7d32}
 .photo-zone{display:flex;gap:10px;align-items:center;padding:8px 0;cursor:pointer}.photo-zone input{flex:none;width:18px;height:18px}.photo-zone span{display:grid;gap:2px}.photo-zone[data-state=stale] small{color:#a8541c}.photo-reason{color:#a8541c}aside progress{width:100%}
+
+/* Sunlight study */
+#sunlight[aria-pressed=true]{background:#8a5a1c;color:#fff}
+.sun-bar{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);z-index:7;display:flex;gap:12px;align-items:center;width:min(830px,calc(100% - 24px));box-sizing:border-box;padding:10px 14px;border:1px solid var(--line);border-radius:14px;background:#fffffff2;box-shadow:0 6px 24px #0e251524;color:var(--text)}
+.sun-bar[hidden],.sun-row[hidden],.plan-active .stage>.sun-bar{display:none}
+.sun-body{flex:1;min-width:0;display:grid;gap:7px;justify-content:stretch;align-items:stretch}
+.sun-row{display:flex;justify-content:flex-start;flex-wrap:wrap;gap:6px 8px;align-items:center}
+.sun-row:first-child{flex-wrap:nowrap}
+.sun-bar :is(button,select,input){font:inherit;font-size:12.5px;min-height:30px;padding:3px 9px;border:1px solid #d4ded7;border-radius:8px;background:#fff;color:var(--text)}
+.sun-bar button{cursor:pointer}
+.sun-bar button[aria-pressed=true]{background:var(--tint);color:var(--green);font-weight:600}
+.sun-bar .sun-play{flex:none;width:76px;background:var(--green);border-color:var(--green);color:#fff}
+.sun-bar input[type=range]{flex:1;min-width:60px;height:8px;min-height:0;padding:0;border:0;appearance:none;-webkit-appearance:none;border-radius:99px;background:linear-gradient(90deg,#3a4660,#f0a267 14%,#ffe3a8 32%,#fff6da 50%,#ffe3a8 68%,#f0a267 86%,#3a4660);cursor:ew-resize}
+.sun-bar input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;border-radius:50%;background:#ffb52e;border:3px solid #fff;box-shadow:0 1px 5px #0006}
+.sun-bar input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:#ffb52e;border:3px solid #fff;box-shadow:0 1px 5px #0006}
+.sun-time{flex:none;width:50px;font-size:17px;font-weight:650;font-variant-numeric:tabular-nums;text-align:right}
+.sun-bar .sun-close{flex:none;padding:0;width:30px;font-size:17px}
+.sun-picks{display:flex;gap:4px}
+.sun-row label{display:flex;gap:5px;align-items:center;font-size:12.5px;color:var(--muted)}
+.sun-row label input{width:58px}
+.sun-info{color:var(--muted);font-size:12px;line-height:1.5}
+.sun-dial{flex:none;width:96px}
+.sun-dial svg{display:block;width:100%}
+.sun-dial circle{fill:#f4f7f5;stroke:#cbd6cf}
+.sun-dial rect{fill:#d9c6a8;stroke:#8d7453}
+.sun-dial path{fill:none;stroke:#eaa64a;stroke-width:1.6;stroke-dasharray:3 2}
+.sun-dial line{stroke:#f0a52e;stroke-width:1.4}
+.sun-dial text{font-size:11px;font-weight:700;fill:#b04a2a;text-anchor:middle}
+.sun-dial .sun-dot{fill:#ffb52e;stroke:#fff;stroke-width:1.5}
+.sun-dial.down :is(.sun-dot,line){opacity:.25}
+.sunny :is(.walk-hud,.walk-hud-pill){display:none}
+.sunny:not(.plan-active) #status{bottom:170px}
+.rc-tour .sun-bar{z-index:3}
+.rc-tour .sun-bar :is(button,select,input){background:#fff;color:#212c28;min-height:30px;padding:3px 9px;border:1px solid #d4ded7;border-radius:8px;max-width:none}
+.rc-tour .sun-bar input[type=range]{min-height:0;padding:0;border:0;background:linear-gradient(90deg,#3a4660,#f0a267 14%,#ffe3a8 32%,#fff6da 50%,#ffe3a8 68%,#f0a267 86%,#3a4660)}
+.rc-tour .sun-bar .sun-play{background:#325c50;color:#fff}
+.rc-tour .sun-bar .sun-close{padding:0}
+.rc-tour.sunny .rt-bottom{display:none}
+.rc-tour.sunny .rt-pad{bottom:170px}
+.rc-tour.sunny .rt-use{bottom:165px}
+@media(max-width:760px){.sun-dial{display:none}.sun-bar{padding:8px 10px}.sun-picks{flex-wrap:wrap}.sunny .rt-pad{bottom:250px!important}}

@@ -1,6 +1,7 @@
 // 外立面：在室内房间朝外的墙段外侧生成涂料面层、勒脚、门窗套、窗台与陶土瓦出檐。
 // 不依赖渲染库，浏览器与 Blender 共用。输出为按墙段定位的盒体：
-//   { material, wall, u0, u1, y0, y1, th, off, front? }
+//   { material, wall, u0, u1, y0, y1, th, off, front?, quad? }
+// quad 为拱形处的斜边盒体：四角 [u, y]，依次为左下、右下、右上、左上。
 // u 沿墙段从起点 a 量起，y 相对房间地面，th 为垂直墙面的厚度，off 为盒体中心到墙外皮的距离（向外为正）。
 import { sharedEdges } from './design.js'
 import { pointInPolygon, roomContour, roomLevel, roomElevation, roomWalls, openingSill } from './geometry.js'
@@ -10,17 +11,27 @@ export const facadeMaterials = ['stucco', 'stone', 'trim', 'tile', 'rafter']
 
 const outdoor = r => ['courtyard', 'terrace'].includes(r.kind)
 
-/** 半圆拱顶：拱脚标高、拱上补墙条与沿弧框条。半径为洞宽一半，竖条逼近圆弧。 */
-export function archParts(u0, u1, top, bar, n = 18) {
+/** 半圆拱顶：拱脚标高、拱上补墙与沿弧框条。半径为洞宽一半，按角度等分，每段为 [u0, u1, y0, y1, 四角]。 */
+export function archParts(u0, u1, top, bar, n = 32) {
   const r = (u1 - u0) / 2, c = (u0 + u1) / 2, spring = top - r
-  const arc = x => spring + Math.sqrt(Math.max(0, r * r - (x - c) ** 2))
+  const at = (i, k) => { const a = Math.PI * (1 - i / n); return [c + k * Math.cos(a), spring + k * Math.sin(a)] }
+  const part = quad => { const u = quad.map(q => q[0]), y = quad.map(q => q[1]); return [Math.min(...u), Math.max(...u), Math.min(...y), Math.max(...y), quad] }
   const fill = [], frame = []
   for (let i = 0; i < n; i++) {
-    const a = u0 + (u1 - u0) * i / n, b = u0 + (u1 - u0) * (i + 1) / n, y = arc((a + b) / 2)
-    fill.push([a, b, Math.min(arc(a), arc(b)), top])
-    frame.push([a, b, y - bar, y])
+    const a = at(i, r), b = at(i + 1, r)
+    fill.push(part([a, b, [b[0], top], [a[0], top]]))
+    frame.push(part([at(i, r - bar), at(i + 1, r - bar), b, a]))
   }
   return { spring, fill, frame }
+}
+
+/** 把单位高度的盒体顶点移到四角位置。xyz 为顶点数组，相对盒体中心，y 以段高为 1。 */
+export function bend(xyz, [u0, u1, y0, y1, quad]) {
+  if (quad) for (let i = 0; i < xyz.length; i += 3) {
+    const [u, y] = quad[xyz[i + 1] < 0 ? +(xyz[i] > 0) : 3 - (xyz[i] > 0)]
+    xyz[i] = u - (u0 + u1) / 2
+    xyz[i + 1] = (y - (y0 + y1) / 2) / (y1 - y0)
+  }
 }
 
 // 从 [lo, hi] 中扣除若干区间。
@@ -102,13 +113,16 @@ export function facadeBoxes(project) {
     const boxes = out[r.id] = [], ground = roomLevel(r) === 1, roof = clusterOf(r)
     // 坡屋顶下的外墙刷到檐口，层高较低的房间自动补齐。
     const h = roof ? roof.top - roomElevation(r) : r.height
-    const base = ground ? -.5 : -.2
     for (const w of roomWalls(r)) {
       if (r.openWalls?.includes(w.index)) continue
       const front = w.inward[1] < -.5
-      const put = (material, u0, u1, y0, y1, th, off) => {
-        if (u1 - u0 > 1e-4 && y1 - y0 > 1e-4) boxes.push({ material, wall: w.index, u0, u1, y0, y1, th, off, front })
+      const put = (material, u0, u1, y0, y1, th, off, quad) => {
+        if (u1 - u0 > 1e-4 && y1 - y0 > 1e-4) boxes.push({ material, wall: w.index, u0, u1, y0, y1, th, off, front, ...(quad ? { quad } : {}) })
       }
+      // 一层外墙做到室外地面为止：院子与室内齐平时不能再往下，否则会穿过楼板露进地下室。
+      const out = [(w.a[0] + w.b[0]) / 2 - w.inward[0] * .3, (w.a[1] + w.b[1]) / 2 - w.inward[1] * .3]
+      const yard = ground && project.rooms.find(q => outdoor(q) && roomLevel(q) === 1 && pointInPolygon(...out, roomContour(q)))
+      const base = !ground ? -.2 : yard ? Math.max(-.5, Math.min(0, roomElevation(yard) - roomElevation(r))) : -.5
       const spans = subtract(0, w.length, covered.get(r.id + ':' + w.index) || [])
       if (!spans.length) continue
       const ops = (r.openings || []).filter(o => o.wall === w.index)
@@ -119,23 +133,25 @@ export function facadeBoxes(project) {
         for (const [a, b] of subtract(lo, hi, inside.map(v => [v.a, v.b]))) put('stucco', a, b, base, h, .03, .015)
         for (const v of inside) {
           const a = Math.max(lo, v.a), b = Math.min(hi, v.b)
-          if (v.sill > 1e-4) put('stucco', a, b, base, v.sill, .03, .015)
+          // 落地门窗下面还有一段露在室外地面之上的墙脚。
+          if (v.sill > 1e-4 || ground) put('stucco', a, b, base, Math.max(0, v.sill), .03, .015)
           put('stucco', a, b, v.top, h, .03, .015)
-          if (v.o.top === 'arch') for (const [p, q, y0, y1] of archParts(v.a, v.b, v.top, 0).fill) if (q > lo && p < hi) put('stucco', Math.max(p, lo), Math.min(q, hi), y0, y1, .03, .015)
+          if (v.o.top === 'arch') for (const [p, q, y0, y1, quad] of archParts(v.a, v.b, v.top, 0).fill) if (p > lo - 1e-4 && q < hi + 1e-4) put('stucco', p, q, y0, y1, .03, .015, quad)
         }
         // 一层毛石勒脚，门洞处断开。
         if (ground && cfg.plinth > 0) {
           const doors = inside.filter(v => v.sill < cfg.plinth).map(v => [v.a, v.b])
           for (const [a, b] of subtract(lo, hi, doors)) put('stone', a, b, base, cfg.plinth, .05, .04)
+          for (const v of inside) if (v.sill < cfg.plinth) put('stone', Math.max(lo, v.a), Math.min(hi, v.b), base, v.sill > .05 ? v.sill - .06 : v.sill, .05, .04)
         }
         // 门窗套与窗台。
         for (const v of inside) {
           if (v.o.kind === 'archway') continue
-          const k = .12, sideTop = v.o.top === 'arch' ? v.top - (v.b - v.a) / 2 : v.top + k
+          const k = .12, sideTop = v.o.top === 'arch' ? v.top - (v.b - v.a) / 2 : v.top
           const bottom = Math.max(base, v.sill > 1e-4 ? v.sill : 0)
           put('trim', v.a - k, v.a, bottom, sideTop, .06, .045)
           put('trim', v.b, v.b + k, bottom, sideTop, .06, .045)
-          if (v.o.top === 'arch') for (const [p, q, y0, y1] of archParts(v.a - k, v.b + k, v.top + k, k).frame) put('trim', p, q, y0, y1, .06, .045)
+          if (v.o.top === 'arch') for (const [p, q, y0, y1, quad] of archParts(v.a - k, v.b + k, v.top + k, k).frame) put('trim', p, q, y0, y1, .06, .045, quad)
           else put('trim', v.a - k, v.b + k, v.top, v.top + k, .06, .045)
           if (v.o.kind === 'window' && v.sill > .05) put('trim', v.a - .1, v.b + .1, v.sill - .06, v.sill, .14, .07)
         }

@@ -40,9 +40,20 @@ def sun_only():      # 只留太阳与天空：灯具和自发光全部关掉
             if i:
                 for l in list(i.links): m.node_tree.links.remove(l)
                 i.default_value=0
-def only():      # 环境变量 LAMP / SUN 选择分开烘焙的那一份，返回文件名后缀
+def bounce():      # 只留太阳：白光、固定强度，天空与灯具关掉。远景树是示意，不参与遮挡
+    sun_only()
+    for n in bpy.context.scene.world.node_tree.nodes:
+        if n.type=='BACKGROUND': n.inputs['Strength'].default_value=0
+    for o in bpy.data.objects:
+        if o.name.startswith(('远景','远山')): o.hide_render=True
+    l=bpy.data.objects['RC_Sun']; l.data.energy=15; l.data.color=(1,1,1)
+def aim(s): bpy.data.objects['RC_Sun'].rotation_euler=(math.radians(90-s[1]),0,math.radians(180-s[0]))
+def only():      # 环境变量 LAMP / SUN / SKY / ONE 选择分开烘焙的那一份，返回文件名后缀
     if os.environ.get('LAMP'): lamps_only(); return 'L'
     if os.environ.get('SUN'): sun_only(); return 'S'
+    if os.environ.get('SKY'):      # 只有天光
+        sun_only(); bpy.data.objects['RC_Sun'].hide_render=True; return 'K'
+    if os.environ.get('ONE'): bounce(); return 'D'      # 固定方向那束阳光的反弹光（直射由网页实时计算）
     return ''
 def items(i): return [c for c in bpy.data.objects['RC_Item_'+i].children_recursive if c.type=='MESH']
 def render(path,exr=False):

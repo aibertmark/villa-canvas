@@ -3,19 +3,7 @@ A 结构、B 室内物件、C 院子与邻近空间：光照贴图；V：网格�
 import bpy,os,sys,math,time,collections,numpy as np; sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); from photo_zone import *
 from mathutils import Vector
 T0=time.time(); S=bpy.context.scene; D=bpy.context.evaluated_depsgraph_get()
-def bb(o):
-    B=[o.matrix_world@Vector(c) for c in o.bound_box]; return np.array([[min(b[i] for b in B) for i in range(3)],[max(b[i] for b in B) for i in range(3)]])
-HALL=np.array(C['zone']); STAIR=np.array(C['stair']) if C['stair'] else None; EXTRA=[np.array(e) for e in (C.get('extra') if isinstance(C.get('extra'),list) else [C['extra']] if 'extra' in C else [])]; NEAR=C['near']; RM=C['rooms']; x0,y0,x1,y1=(f(r[i] for r in RM.values()) for i,f in enumerate((min,min,max,max)))
-hit=lambda b,q:bool((b[0]<q[1]).all() and (b[1]>q[0]).all())
-def kind(o):
-    n=o.name
-    if n.startswith(('远景','远山','地面','门前路','植物_t_back','植物_t_street','远景树')): return None
-    b=bb(o); c=b.mean(0)
-    if hit(b,HALL) and (c>HALL[0]).all() and (c<HALL[1]).all(): return 'A' if n.startswith('RC_') and not n.startswith('RC_Item') and (b[1]-b[0]).max()>.5 else 'B'
-    if STAIR is not None and hit(b,STAIR) and (c>STAIR[0]).all() and (c<STAIR[1]).all(): return 'C'
-    if any((c>e[0]).all() and (c<e[1]).all() for e in EXTRA): return 'C'
-    if NEAR and not n.startswith('植物_') and (c>HALL[0]-[NEAR,NEAR,0]).all() and (c<HALL[1]+[NEAR,NEAR,0]).all() and (b[1]-b[0]).max()<9: return 'C'
-    return None
+from photo_kind import *
 G=collections.defaultdict(list); new=[]
 src=[(o,kind(o)) for o in bpy.data.objects if o.type=='MESH' and not o.hide_render]; src=[(o,k) for o,k in src if k]
 col=bpy.data.collections.new('漫游'); S.collection.children.link(col)
@@ -44,7 +32,7 @@ for o,k in src:
     c=d.attributes.new('_COL','FLOAT_VECTOR','POINT'); c.data.foreach_set('vector',(np.ones((len(d.vertices),3),np.float32) if keep is None else keep).ravel())
     glass=all(('glass' in m.name.lower() and 'wine' not in m.name.lower()) for m in ms) if ms else False
     dense=nt>150 and math.sqrt(2*ar/nt)<.013
-    g='G' if glass else 'V' if dense or o.name.startswith(('植物_','纱帘','搭毯','MappleTree','Montra')) else k
+    g='G' if glass else 'V' if dense or o.name.startswith(('植物_','纱帘','搭毯','MappleTree','Montra','foliage')) else k
     q['g']=g; q['src']=o.name; G[g].append(q)
     # 世界坐标盒式投影 UV，给按位置取样的材质（胡桃木、洞石、绒布）导出时使用
     if any(m.name.startswith(('PR_胡桃木','PR_洞石','PR_米白','PR_陶土','PR_橄榄绒','PR_沙色','PR_羊绒','PR_浅石','PR_亚麻','PR_粗陶')) for m in ms):
@@ -54,7 +42,7 @@ for o,k in src:
         if u: u.uv.foreach_set('vector',uv.astype(np.float32).ravel())
 for o in new: o.hide_render=o.hide_viewport=True
 # ---- 部分原模型的面内外翻转，烘焙会算成物体内部的光：统一朝外 ----
-F=[o for g in 'ABCV' for o in G[g] if len(o.data.polygons)>3 and not o['src'].startswith(('RC_Floor','RC_Ceiling','植物_','纱帘','MappleTree','Montra'))]
+F=[o for g in 'ABCV' for o in G[g] if len(o.data.polygons)>3 and not o['src'].startswith(('RC_Floor','RC_Ceiling','植物_','纱帘','MappleTree','Montra','foliage'))]
 import bmesh
 for o in F:
     if 'custom_normal' in o.data.attributes: o.data.attributes.remove(o.data.attributes['custom_normal'])
@@ -68,7 +56,7 @@ def tris(o):
 VV=[];TT=[];b0=0
 for g in 'ABCV':
     for o in G[g]:
-        if o['src'].startswith(('植物_','纱帘')): continue
+        if o['src'].startswith(('植物_','纱帘','foliage')): continue
         v,t=tris(o); VV.append(v); TT.append(t+b0); b0+=len(v)
 BV=BVHTree.FromPolygons(np.concatenate(VV).tolist(),np.concatenate(TT).tolist(),all_triangles=True); fl=nc=0; R=np.random.default_rng(0)
 def free(p,n):

@@ -132,40 +132,58 @@ const draft = Boolean(process.env.PHOTO_DRAFT)
 const spp = n => String(draft ? Math.max(4, n >> 3) : n)
 
 /** Seconds measured on an Apple M4 at full quality. Real times replace them after the first run. */
-const SECONDS = { build: 30, decor: 60, prep: 90, 'flip-B': 60, 'flip-A': 60, 'flip-V': 60, far: 90, 'sun-A': 420, 'sun-B': 300, 'sun-C': 60, 'sun-Vi': 120, 'sun-Vo': 180, 'sun-probe': 60,
-  'lamp-A': 180, 'lamp-B': 180, 'lamp-C': 30, 'lamp-Vi': 300, 'lamp-probe': 60, shell: 20, export: 30, pack: 40, publish: 2 }
+const SECONDS = { build: 30, decor: 60, prep: 90, 'flip-B': 60, 'flip-A': 60, 'flip-V': 60, far: 60, cast: 15, 'sky-A': 120, 'sky-B': 80, 'sky-C': 30, 'sky-Vi': 150, 'sky-Vo': 90, 'sky-probe': 80,
+  'one-Vi': 150, 'one-Vo': 90, 'sun-A': 200, 'sun-B': 160, 'sun-C': 120, 'sun-V': 60, 'sun-probe': 150,
+  'lamp-A': 220, 'lamp-B': 130, 'lamp-C': 30, 'lamp-Vi': 350, 'lamp-Vo': 100, 'lamp-probe': 130, shell: 60, export: 30, pack: 40, publish: 2 }
 const sum = list => list.reduce((a, b) => a + b, 0)
 function estimate(state, zone) {
   return sum(Object.entries(SECONDS).map(([k, s]) => state.seconds?.[(['build', 'decor'].includes(k) ? '' : zone + '/') + k] ?? s))
 }
 
 /** Each command is [kind, script, args, env]. `kind` is final (scene/final.blend), walk (the zone file), empty or python. */
-export function zoneSteps(zone, stage) {
+export function zoneSteps(zone, stage, suns = 12) {
   const [a, b, c] = zone.size.map(n => draft ? n / 4 : n)
   const low = draft ? 1024 : 2048
   const steps = [
-    { id: 'prep', files: ['photo_prep.py'], run: [['final', 'photo_prep.py', []]], fresh: true },
+    { id: 'prep', files: ['photo_prep.py', 'photo_kind.py'], run: [['final', 'photo_prep.py', []]], fresh: true },
     ...['B', 'A'].map(g => ({ id: 'flip-' + g, files: ['photo_flipfix.py', 'photo_mats.py', 'photo_denoise.py'], run: [['walk', 'photo_flipfix.py', [g, low, spp(12)]], ['dn', g + '_' + low]] })),
     { id: 'flip-V', files: ['photo_flipfix.py'], run: [['walk', 'photo_flipfix.py', ['Vi', 64, 6]]] },
-    { id: 'far', files: ['photo_probe.py'], run: [['final', 'photo_probe.py', [spp(48), draft ? 256 : 1024], { FAR: '1' }]] }
+    { id: 'far', files: ['photo_probe.py'], run: [['final', 'photo_probe.py', [spp(48), draft ? 256 : zone.farSize || 1024], { FAR: '1' }]] },
+    { id: 'cast', files: ['photo_cast.py', 'photo_kind.py'], run: [['final', 'photo_cast.py', []]] }
   ]
-  for (const [name, env, tag, div] of [['sun', { SUN: '1' }, 'S', 1], ['lamp', { LAMP: '1' }, 'L', 2]]) {
-    for (const [g, size, n] of [['A', a / div, div > 1 ? 96 : 128], ['B', b / div, 96], ['C', c / div, 64]]) {
+  // Skylight and lamps are one bake each. The bounce of the sun is baked for every direction in house.json;
+  // the browser blends those and computes the direct sun itself.
+  const layers = Array.from({ length: suns }, (_, i) => 'N' + String(i).padStart(2, '0'))
+  for (const [name, env, tag] of [['sky', { SKY: '1' }, 'K'], ['lamp', { LAMP: '1' }, 'L']]) {
+    // Skylight keeps the full map size: it draws the contact shadows. A denoised 64 samples look like 96 there.
+    const [fine, n] = tag === 'K' ? [1, 64] : [2, 96]
+    for (const [g, size] of [['A', a / fine], ['B', b / fine], ['C', c / 2]]) {
       steps.push({ id: name + '-' + g, files: ['photo_bake.py', 'photo_mats.py', 'photo_denoise.py'], clean: [g + tag + '_'],
         run: [['walk', 'photo_bake.py', [g, size, spp(n), 9], env], ['dn', g + tag + '_' + size]] })
     }
-    for (const [g, n] of div > 1 ? [['Vi', 96]] : [['Vi', 128], ['Vo', 64]]) {
+    for (const [g, n] of [['Vi', 96], ['Vo', 48]]) {
       steps.push({ id: name + '-' + g, files: ['photo_bake.py', 'photo_mats.py'], clean: [g + tag], run: [['walk', 'photo_bake.py', [g, 0, spp(n), 9], env]] })
     }
     steps.push({ id: name + '-probe', files: ['photo_probe.py'], run: [['final', 'photo_probe.py', [spp(48), draft ? 256 : 1024], env]] })
   }
+  for (const g of ['Vi', 'Vo']) steps.push({ id: 'one-' + g, files: ['photo_bake.py', 'photo_mats.py'], clean: [g + 'D'], run: [['walk', 'photo_bake.py', [g, 0, spp(48), 9], { ONE: '1' }]] })
+  for (const [g, size] of [['A', a / 4], ['B', b / 4], ['C', c / 4]]) {
+    steps.push({ id: 'sun-' + g, files: ['photo_sun.py', 'photo_mats.py', 'photo_denoise.py'], clean: [g + 'N'],
+      run: [['walk', 'photo_sun.py', [g, size, spp(40)]], ['dn', ...layers.map(n => g + n + '_' + size)]] })
+  }
   steps.push(
-    { id: 'shell', files: ['photo_geom.py', 'photo_shell.py', 'photo_grade.py'], run: [['walk', 'photo_geom.py', []], ['python', 'photo_shell.py', [b / 2], { LAMP: '1' }], ['python', 'photo_shell.py', [b], { SUN: '1' }]] },
+    { id: 'sun-V', files: ['photo_sun.py', 'photo_mats.py'], run: [['walk', 'photo_sun.py', ['V', 512, spp(256)]]] },
+    { id: 'sun-probe', files: ['photo_sun.py'], run: [['final', 'photo_sun.py', ['probe', draft ? 128 : 512, spp(40)]]] })
+  steps.push(
+    { id: 'shell', files: ['photo_geom.py', 'photo_shell.py', 'photo_raster.py', 'photo_spread.py', 'photo_grade.py'], run: [['walk', 'photo_geom.py', []],
+      ['python', 'photo_shell.py', ['L:' + b / 2, 'K:' + b, 'D:0', ...layers.map(n => n + ':' + b / 4)]], ['python', 'photo_spread.py', [a / 4, b / 4, c / 4]]] },
     { id: 'export', files: ['photo_export.py'], recolor: true, run: [['walk', 'photo_export.py', []]] },
     { id: 'pack', files: ['photo_pack.py', 'photo_grade.py'], run: [['python', 'photo_pack.py', [stage, a, b, c, '--split']]] })
   return steps
 }
-const LABEL = { build: '按最新设计建模', decor: '布置材质与软装', prep: '整理模型', flip: '检查朝向', far: '窗外远景', sun: '计算日光', lamp: '计算灯光', shell: '修补暗斑', export: '导出模型', pack: '打包画面', publish: '换上新画面' }
+/** Directions baked per zone, as photo_zone.py reads them. */
+const sunCount = ({ sun = [220, 24], suns }) => suns ? 1 + suns.filter(s => s.join() !== sun.join()).length : 12
+const LABEL = { build: '按最新设计建模', decor: '布置材质与软装', prep: '整理模型', flip: '检查朝向', far: '窗外远景', cast: '整理遮挡', sky: '计算天光', one: '计算阳光反弹', sun: '计算阳光反弹', lamp: '计算灯光', shell: '修补暗斑', export: '导出模型', pack: '打包画面', publish: '换上新画面' }
 
 async function run(root, id, zoneIds) {
   const { dir, house, project } = await setup(root)
@@ -181,7 +199,7 @@ async function run(root, id, zoneIds) {
   const stageOf = z => path.join(dir, 'out-' + z)
   const plan = [
     { id: 'build', zone: null }, { id: 'decor', zone: null },
-    ...zoneIds.flatMap(z => [...zoneSteps(house.zones[z], 'out-' + z), { id: 'publish' }].map(s => ({ ...s, zone: z })))]
+    ...zoneIds.flatMap(z => [...zoneSteps(house.zones[z], 'out-' + z, sunCount(house)), { id: 'publish' }].map(s => ({ ...s, zone: z })))]
   const costOf = s => state.seconds[(s.zone ? s.zone + '/' : '') + s.id] ?? SECONDS[s.id] ?? 30
   const job = { id, pid: process.pid, state: 'running', zones: zoneIds, zone: null, step: '准备', done: 0, total: plan.length, leftSeconds: Math.round(sum(plan.map(costOf))), startedAt: new Date().toISOString() }
   const save = () => writeJson(jobFile, job)
@@ -216,17 +234,18 @@ async function run(root, id, zoneIds) {
     }
   }
   const blender = (blend, script, args, env) => exec(binary, ['-b', ...(blend ? [blend] : []), '--factory-startup', '--python-exit-code', '1', '--python', path.join(tools, script), '--', ...args.map(String)], env)
-  async function command(zone, [kind, script, args, env = {}]) {
-    env = { SET: zone, ...env }
+  async function command(zone, [kind, ...rest]) {
+    const names = rest, [script, args, own] = rest, env = { SET: zone, ...(kind === 'dn' ? {} : own) }
     const at = 'zones/' + zone + '/'
     if (kind === 'final') return blender('scene/final.blend', script, args, env)
     if (kind === 'walk') return blender(at + 'walk.blend', script, args, env)
     if (kind === 'python') return exec(pythonOf(dir), [path.join(tools, script), ...args.map(String)], env)
     // Denoise. A zone without this group has no file.
-    const raw = path.join(dir, at + script + '.exr')
-    if (!await exists(raw)) return
-    await blender(null, 'photo_denoise.py', [at + script + '.exr'], env)
-    await rm(raw, { force: true })
+    const raw = []
+    for (const name of names) if (await exists(path.join(dir, at + name + '.exr'))) raw.push(at + name + '.exr')
+    if (!raw.length) return
+    await blender(null, 'photo_denoise.py', raw, env)
+    for (const file of raw) await rm(path.join(dir, file), { force: true })
   }
   async function publish(zone) {
     const from = stageOf(zone), to = output(root)
@@ -258,7 +277,8 @@ async function run(root, id, zoneIds) {
       let key
       if (!s.zone) {
         // The scene holds every floor, so any design change rebuilds it. This takes about a minute.
-        chain = key = s.id === 'build' ? hash(model, await scripts(['build_scene.py'])) : hash(chain, decor, common)
+        // It also stores absolute texture paths, so a moved project folder must rebuild too.
+        chain = key = s.id === 'build' ? hash(dir, model, await scripts(['build_scene.py'])) : hash(chain, decor, common)
         const file = s.id === 'build' ? 'scene/base.blend' : 'scene/final.blend'
         if (state.keys[name] !== key || !await exists(path.join(dir, file))) {
           delete state.keys[name]; await writeJson(stateFile, state)
@@ -276,18 +296,18 @@ async function run(root, id, zoneIds) {
       } else if (s.id === 'publish') await publish(s.zone)
       else {
         const { light, label, ...config } = house.zones[s.zone], folder = path.join(dir, 'zones', s.zone)
-        if (s.fresh) chain = hash(signs[s.zone], config, decor, common, draft)
+        if (s.fresh) chain = hash(dir, signs[s.zone], config, decor, common, draft)
         chain = key = hash(chain, await scripts(s.files), s.run, s.recolor ? house.recolor || [] : '', s.id === 'pack' ? light || {} : '')
-        // PHOTO_ADOPT accepts bakes made before these keys existed, so that only the export and packing run.
-        const adopt = process.env.PHOTO_ADOPT && !['export', 'pack'].includes(s.id) && await exists(path.join(folder, 'walk.blend'))
+        // PHOTO_ADOPT=prep,flip,far,lamp accepts earlier bakes of those steps although a script has changed since.
+        const adopt = process.env.PHOTO_ADOPT?.split(',').some(p => p && s.id.startsWith(p)) && await exists(path.join(folder, 'walk.blend'))
         if (!adopt && (state.keys[name] !== key || s.id === 'pack')) {
           delete state.keys[name]; await writeJson(stateFile, state)
           if (s.fresh) await rm(folder, { recursive: true, force: true })
           await mkdir(path.join(folder, 'web'), { recursive: true })
           for (const n of s.clean ? await readdir(folder) : []) if (s.clean.some(c => n.startsWith(c))) await rm(path.join(folder, n), { force: true })
-          if (s.id === 'pack') { await rm(stageOf(s.zone), { recursive: true, force: true }); if (!(await readdir(path.join(folder, 'web'))).some(n => n.endsWith('.glb'))) await command(s.zone, ['walk', 'photo_export.py', []]) }
+          if (s.id === 'pack') { await rm(stageOf(s.zone), { recursive: true, force: true }); if (!(await readdir(path.join(folder, 'web'))).some(n => n.endsWith('.glb') && n !== 'S.glb')) await command(s.zone, ['walk', 'photo_export.py', []]) }
           for (const c of s.run) await command(s.zone, c)
-          if (s.id === 'pack') for (const n of await readdir(path.join(folder, 'web'))) if (n.endsWith('.glb')) await rm(path.join(folder, 'web', n))
+          if (s.id === 'pack') for (const n of await readdir(path.join(folder, 'web'))) if (n.endsWith('.glb') && n !== 'S.glb') await rm(path.join(folder, 'web', n))
           state.seconds[name] = Math.round((Date.now() - started) / 1000)
         }
       }

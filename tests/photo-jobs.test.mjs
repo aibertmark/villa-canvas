@@ -32,10 +32,13 @@ test('房间轮廓、标高或层高改动会被识别，要求重新设置', ()
   assert.deepEqual(changedOutline(design(p => { p.rooms.pop() }), reference), [example.rooms.at(-1).id])
 })
 
-test('日光和灯光分开计算，最后才打包', () => {
+test('天光、各方向阳光和灯光分开计算，最后才打包', () => {
   const ids = zoneSteps(zone, 'out').map(s => s.id)
   assert.equal(new Set(ids).size, ids.length)
-  assert.ok(ids.includes('sun-A') && ids.includes('lamp-A'))
+  assert.ok(['sky-A', 'sun-A', 'lamp-A', 'cast'].every(id => ids.includes(id)))
+  // 每个太阳方向一张贴图，数量跟着配置走。
+  const layers = zoneSteps(zone, 'out', 5).find(s => s.id === 'sun-A').run[1]
+  assert.equal(layers.length, 1 + 5)
   assert.deepEqual(ids.slice(-3), ['shell', 'export', 'pack'])
 })
 

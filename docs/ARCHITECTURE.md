@@ -47,6 +47,7 @@ flowchart TB
 **三维**
 
 - `src/scene.js` 建立房屋并安排每一帧。灯光、线路和房间标签在 `src/stage.js`，镜头与手势在 `src/view.js`。
+- `src/sunlight.js` 计算太阳位置、日出日落和日照氛围，不依赖浏览器。`src/sun-panel.js` 是控制条。模拟开启时，`scene.js` 每帧先按完整房屋更新阴影，再恢复剖切后的画面。照片级画面由 `src/photo-walk.js` 自己计算阳光：天光用一张完整清晰度的贴图，各太阳方向的反弹光混成另一张小贴图，再用照片级几何画一张阴影图。
 - `src/surfaces.js` 管理墙地材质和换色过渡，没有贴图时由 `src/swatches.js` 画出木纹或石纹。
 - `src/furnish.js` 给房间配默认家具，基本造型在 `src/furnish-kit.js`，家电等专用造型在 `src/models.js`。
 

@@ -46,6 +46,19 @@ export function createDaylight({ center, extent, minY }) {
 
 const ROUTE_COLORS = { water: '#2684b5', power: '#c15f35', light: '#aa7513', network: '#7255a8' }
 
+/** 日照模拟时让日光来自给定方向，传空值恢复默认的斜射光。阴影贴图随之换成高精度。 */
+export function aimSun(sun, { center, extent }, direction) {
+  const { shadow } = sun, detail = direction ? 4096 : 1536
+  if (shadow.mapSize.x !== detail) {
+    shadow.mapSize.setScalar(detail)
+    shadow.map?.dispose()
+    shadow.map = null
+  }
+  if (!direction) return sun.position.set(center.x - 0.56 * extent, center.y + extent, center.z + 0.42 * extent)
+  // 太阳落下后不再有直射光，方向停在地平线上方，避免从地下照上来。
+  return sun.position.set(direction.x, Math.max(0.01, direction.y), direction.z).normalize().multiplyScalar(1.5 * extent).add(center)
+}
+
 /** 一条线路：白色描边在下、彩色在上，都不参与深度测试，被家具挡住时仍能看清走向。 */
 export function createRouteLayer({ kind, points }, radius) {
   const layer = new THREE.Group()

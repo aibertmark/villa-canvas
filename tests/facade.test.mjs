@@ -23,6 +23,15 @@ test('外立面只贴外墙：共墙不加，门窗开洞，一层做勒脚，�
   assert.ok(!boxes.c.some(b => b.material === 'stone'), '二层不做勒脚')
 })
 
+test('一层外墙做到室外地面为止，不穿过楼板进入地下室', () => {
+  const p = house()
+  const yard = (elevation, z) => ({ ...room('yard', 0, 1, { kind: 'courtyard', elevation }), z, depth: 4 })
+  const low = (elevation, z, wall) => Math.min(...facadeBoxes({ ...p, rooms: [...p.rooms, yard(elevation, z)] }).a.filter(b => b.wall === wall).map(b => b.y0))
+  assert.equal(low(0, -4, 0), 0, '院子与室内齐平')
+  assert.equal(low(-.45, 6, 2), -.45, '院子低于室内')
+  assert.equal(Math.min(...facadeBoxes(p).a.filter(b => b.wall === 0).map(b => b.y0)), -.5, '没有院子时按默认深度')
+})
+
 test('双坡屋顶只盖上方无房间的部分，屋脊沿长边', () => {
   const p = house()
   const clusters = roofClusters(p)
