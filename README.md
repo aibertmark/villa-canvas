@@ -39,7 +39,7 @@ npm start
 | 3D 灰模、3D 实景 | 点房间进入，拖动环视，滚轮缩放，按 Esc 回到全屋 |
 | 编辑 | 上传 PNG、JPG、PDF 或 DXF 底图，标定比例后描出房间，再加门窗 |
 | 换材 | 更换地面、墙面和木饰面，或整套切换风格 |
-| 家具 | 摆放家具和设备，导入 GLB 模型 |
+| 家具 | 摆放家具和设备，选用以前用过的模型，导入 GLB 模型 |
 | 照片级 | 重新计算漫游用的光照，设计改动后会提示哪些楼层需要更新 |
 | 更多 → 水电 | 按专业筛选线路，查看走向和每个转折点的坐标 |
 | 更多 → 施工图 | 分页预览，导出 DXF、SVG 和工程量清单 |
@@ -48,7 +48,7 @@ npm start
 | 更多 → 取景 | 把当前画面存成 PNG |
 | 方案 A / B | 两套完整设计，布局、材质和价格互不影响，保存时一起保存 |
 
-保存会写入 `private/project.json`，每次先自动备份。导出的 JSON 只记录素材文件名，换电脑时要连同 `private/assets/` 一起带走。
+保存会写入 `private/project.json`，每次先自动备份。用到的 GLB 家具会自动收进共用模型库，见[数据格式](docs/DATA.md)。导出的 JSON 只记录素材文件名，换电脑时要连同 `private/assets/` 一起带走。
 
 ## 录入自己的房子
 
@@ -156,6 +156,7 @@ Antigravity、Cursor 与 Claude Desktop 使用 JSON 配置，文件位置见[架
 - AI 写实精修：`rc_blender_and_render` 的 `enhance`，需 `confirmCloud`。可附最多 3 张风格参考图（`referenceAssets`），默认按参考图识别材质、配色与光线，只学风格不改布局；查看器的精修面板同样支持多张参考图。
 - 客户档案：`rc_clients` 新建、查看和归档客户，`list` 汇总链接台账与到期提醒。每位客户一个独立项目，有客户后其他工具须用 `client` 写明在哪个项目里执行。
 - 客户链接：`rc_share_link` 打包、本机预览、上传、更新、延期、撤销和清理只读链接，用 `review` 查看客户的验收结果和意见。`publish`、`extend`、`revoke` 与 `clean` 会改变线上内容，需 `confirmOnline`。完整做法见[云端烘焙与客户链接](skills/cloud-delivery/SKILL.md)，`guide` 返回同一份内容。
+- 共用模型库：`rc_asset_library` 的 `source=library`，不联网。查到的 `id` 作为 `rc_edit_furniture` 的 `model`，可直接摆放或替换。
 - Poly Haven 与 BlenderKit 素材：`rc_asset_library`，搜索只发关键词，下载需 `confirmDownload`。
 
 需要确认参数的动作都会上传数据或从外网下载，调用前须征得用户同意。渲染服务密钥、本地视频、全屏、VR 与音频授权仅在浏览器中设置。

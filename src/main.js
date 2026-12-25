@@ -21,6 +21,7 @@ import { assetQaSection, pickRegion, renderCloudConfigSection } from './render-e
 import { halfExtent, localOf, roomAt } from './plan-tools.js'
 import { createScene } from './scene.js'
 import { sunPanel } from './sun-panel.js'
+import { forgetLibrary, libraryPanel } from './library-panel.js'
 import { $, all, button, el, pressed, saveText } from './dom.js'
 import { ROUTE_NAMES, SURFACE_NAMES, TOOLS, drawingLink, materialCard, reflectTool, routeList, scopePicker, surfaceTabs, usageHint } from './panels.js'
 
@@ -601,6 +602,7 @@ function start({ project: initial, source, readOnly, revision, client }) {
       historyStack.dirty = false
       clearLocalDraft()
       syncHistoryUI()
+      forgetLibrary()
       notify('已保存到 private/project.json（自动保留历史备份）。')
       return true
     } catch (err) {
@@ -2033,6 +2035,8 @@ function start({ project: initial, source, readOnly, revision, client }) {
       source: assetFile ? 'local' : 'procedural'
     }
     if (assetFile) item.asset = assetFile
+    if (preset.item) Object.assign(item, preset.item)
+    if (preset.mount) item.position[1] = Number(Math.max(0, preset.mount.floor ?? targetRoom.height - preset.mount.ceiling).toFixed(3))
     if(preset.key?.startsWith('device_')) item.interaction={type:preset.key.slice(7)}
     if(preset.key==='device_ac') item.position[1]=Math.max(0,targetRoom.height-item.size[1]-.12)
     if (local) {
@@ -2376,6 +2380,11 @@ function start({ project: initial, source, readOnly, revision, client }) {
     }
     panel.append(glbInput, button('上传自定义 3D 家具模型 (.glb / .gltf)', () => glbInput.click(), 'muted full'))
 
+    panel.append(libraryPanel({ notify, redraw: render, place: m => {
+      addItemToRoom({ key: 'lib', name: m.name, size: m.item.size, item: m.item, mount: m.mount }, m.file)
+      if (m.facing === 'unsure') notify(`已放入「${m.name}」。这个模型的朝向还没核实过，请看一眼正面对不对。`)
+    } }))
+
     // 在线 3D 家具与灯具库（收纳在折叠面板中，保持侧边栏清爽易读）
     const libFold = el('details', '', 'fold')
     if (libState.modelItems.length || libState.modelBusy) libFold.open = true
@@ -2425,7 +2434,7 @@ function start({ project: initial, source, readOnly, revision, client }) {
           try {
             const url = libState.modelSource === 'blenderkit' ? '/api/library/blenderkit/import' : '/api/library/polyhaven/apply'
             const payload = libState.modelSource === 'blenderkit'
-              ? { assetId: m.id, downloadUrl: m.downloadUrl, name: m.name, dimensions: m.dimensions }
+              ? { assetId: m.id, downloadUrl: m.downloadUrl, name: m.name, dimensions: m.dimensions, license: m.license, author: m.author }
               : { type: 'models', assetId: m.id, name: m.name }
             const res = await fetch(url, {
               method: 'POST',
