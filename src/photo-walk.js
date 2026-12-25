@@ -6,7 +6,7 @@ import { photoSun } from './sunlight.js'
 import { packedStore } from './photo-packed.js'
 
 // Relative to this file, so a client package works under any address.
-const root = new URL('../photo/', import.meta.url).href, PARTS = 40, BODIES = 8, LAMPS = 4, CUTS = 12, SHADOW = 4096
+const root = new URL('../photo/', import.meta.url).href, PARTS = 40, BODIES = 8, LAMPS = 4, CUTS = 12, SHADOW = 4096, STILL = 48
 const RAD = Math.PI / 180
 
 /** Unit vector towards the sun in project axes, from [azimuth, altitude] in degrees. Azimuth 0 is up on the plan. */
@@ -19,6 +19,30 @@ export const sunVector = ([azimuth, altitude]) => {
 export function sunWeights(baked, at) {
   const near = baked.map(d => Math.max(1e-5, d.angleTo(at)) ** -4), sum = near.reduce((a, b) => a + b, 0)
   return near.map(w => w / sum)
+}
+
+const halton = (i, base) => { let f = 1, v = 0; while (i) { f /= base; v += f * (i % base); i = Math.floor(i / base) } return v }
+/** Where frame `n` of a still picture samples each pixel, in pixels from its centre. The first frame is centred. */
+export const subpixel = n => n ? [halton(n, 2) - .5, halton(n, 3) - .5] : [0, 0]
+
+/**
+ * Counts how long the picture has stood still. `next(values)` gives the number of equal frames before this one,
+ * 0 as soon as any value moves. Values are a camera, moving parts and light levels, flattened.
+ */
+export function stillness() {
+  let last = new Float32Array(0), count = 0
+  return {
+    next(values) {
+      let same = values.length === last.length
+      if (!same) last = new Float32Array(values.length)
+      for (let i = 0; i < values.length; i++) {
+        if (Math.abs(values[i] - last[i]) > 1e-5) same = false
+        last[i] = values[i]
+      }
+      return count = same ? count + 1 : 0
+    },
+    reset() { last = new Float32Array(0); count = 0 }
+  }
 }
 
 export async function photoManifest() {
@@ -283,7 +307,8 @@ function photoArea({ renderer, info, lut }) {
   const mirrors = Object.values(info.rooms).map(r => r.mirror).filter(Boolean)
   const owned = [], groups = {}, mirrorCamera = new T.PerspectiveCamera()
   mirrorCamera.matrixAutoUpdate = false
-  let closed = false, target, mirror, bloomA, bloomB
+  let closed = false, target, mirror, bloomA, bloomB, contact, held, veil
+  const still = stillness()
 
   function patch(material, group, map, lampMap, fan, bounce) {
     // Group X: things without baked light (drawn curtains). They take their light from the room probe.
@@ -443,13 +468,45 @@ function photoArea({ renderer, info, lut }) {
   const bright = pass('uniform sampler2D map;void main(){gl_FragColor=vec4(clamp(texture2D(map,vUv).rgb-1.2,0.,8.),1.);}', { map: { value: null } })
   const blur = pass(`uniform sampler2D map;uniform vec2 dir;void main(){vec3 c=vec3(0.);float w=0.;
     for(int i=-8;i<=8;i++){float k=exp(-float(i*i)/22.);c+=texture2D(map,vUv+dir*float(i)).rgb*k;w+=k;}gl_FragColor=vec4(c/w,1.);}`, { map: { value: null }, dir: { value: new T.Vector2() } })
-  const grade = pass(`precision highp sampler3D;uniform sampler2D map,glow;uniform sampler3D lut;uniform float exposure,n,time;
-    void main(){vec3 c=(texture2D(map,vUv).rgb+.07*texture2D(glow,vUv).rgb)*exposure;
+  // Contact shade: the baked light is a few millimetres to a centimetre per texel, too coarse for the line where
+  // a chair leg meets the floor. Half size, from depth alone. Red is the shade, green the distance for the blur below.
+  const crease = pass(`precision highp float;uniform highp sampler2D depth;uniform vec2 px;uniform vec4 lens;uniform vec2 zed;uniform float turn,taps,reach;
+    // Whole texels only: a depth read between two of them tilts the floor into stripes.
+    vec3 at(ivec2 c){vec2 s=vec2(textureSize(depth,0));c=clamp(c,ivec2(0),ivec2(s)-1);float z=zed.y/(texelFetch(depth,c,0).r*2.-1.+zed.x);return vec3(((vec2(c)+.5)/s*2.-1.+lens.zw)*z/lens.xy,-z);}
+    void main(){vec2 size=vec2(textureSize(depth,0));ivec2 o=ivec2(vUv*size);vec3 p=at(o);if(texelFetch(depth,o,0).r>.99999){gl_FragColor=vec4(1.,1e3,0.,1.);return;}
+    vec3 r=at(o+ivec2(1,0))-p,l=p-at(o-ivec2(1,0)),u=at(o+ivec2(0,1))-p,b=p-at(o-ivec2(0,1));
+    vec3 n=normalize(cross(abs(r.z)<abs(l.z)?r:l,abs(u.z)<abs(b.z)?u:b));
+    float far=min(reach*lens.y*.5/-p.z,.16),a=6.2832*fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))+turn),sum=0.;
+    for(int i=0;i<14;i++){if(float(i)>=taps)break;float k=(float(i)+.5)/taps,w=a+float(i)*2.39996;
+      vec3 v=at(ivec2((vUv+vec2(cos(w)*px.x/px.y,sin(w))*k*far)*size))-p;float q=dot(v,v),f=max(reach*reach-q,0.)/(reach*reach);
+      sum+=f*f*max(dot(v,n)-.004+.0015*p.z,0.)/(sqrt(q)+.004);}
+    gl_FragColor=vec4(max(0.,1.-sum*4./taps)*step(px.y*2.,far)+1.-step(px.y*2.,far),-p.z,0.,1.);}`,
+  { depth: { value: null }, px: { value: new T.Vector2() }, lens: { value: new T.Vector4() }, zed: { value: new T.Vector2() }, turn: { value: 0 }, taps: { value: 8 }, reach: { value: .32 } })
+  const grade = pass(`precision highp float;precision highp sampler3D;uniform sampler2D map,glow,shade,veil;uniform sampler3D lut;uniform float exposure,n,weight,deep,veiled;uniform vec2 px;
+    void main(){vec3 c=texture2D(map,vUv).rgb;
+    if(deep>0.){float z=texture2D(shade,vUv).g,s=0.,w=0.;
+      for(int i=0;i<9;i++){vec2 t=texture2D(shade,vUv+px*vec2(float(i%3)-1.,float(i/3)-1.)*1.3).rg;float k=exp(-abs(t.g-z)/(z*.02+.004))+1e-4;s+=t.r*k;w+=k;}
+      c*=mix(1.,s/w,deep*(1.-smoothstep(.9,2.5,max(c.r,max(c.g,c.b))*exposure)));}
+    c=(c+.07*texture2D(glow,vUv).rgb)*exposure;
     vec3 s=clamp((log2(max(c,1e-6))+10.)/16.,0.,1.);
     vec3 o=texture(lut,s*(n-1.)/n+.5/n).rgb;
     vec2 q=vUv*2.-1.;o*=1.-.14*pow(clamp(dot(q,q)*.5,0.,1.),1.4);
-    float d=fract(sin(dot(gl_FragCoord.xy+time,vec2(12.9898,78.233)))*43758.5453)-.5;
-    gl_FragColor=vec4(o+d*.010,1.);}`, { map: { value: null }, glow: { value: null }, lut: { value: null }, exposure: { value: 0 }, n: { value: lut.n }, time: { value: 0 } })
+    gl_FragColor=vec4(o,veiled>.5&&texture2D(veil,vUv).r>.01?max(weight,.35):weight);}`, { map: { value: null }, glow: { value: null }, shade: { value: null }, veil: { value: null }, lut: { value: null }, exposure: { value: 0 }, n: { value: lut.n },
+    weight: { value: 1 }, deep: { value: .85 }, veiled: { value: 0 }, px: { value: new T.Vector2() } })
+  // Last step: a little sharpening, never beyond the neighbouring values, then grain against banding.
+  const show = pass(`uniform sampler2D map;uniform vec2 px;uniform float time;
+    void main(){vec3 c=texture2D(map,vUv).rgb,a=texture2D(map,vUv+vec2(px.x,0.)).rgb,b=texture2D(map,vUv-vec2(px.x,0.)).rgb,d=texture2D(map,vUv+vec2(0.,px.y)).rgb,e=texture2D(map,vUv-vec2(0.,px.y)).rgb;
+    c=clamp(c+(c*4.-a-b-d-e)*.14,min(c,min(min(a,b),min(d,e))),max(c,max(max(a,b),max(d,e))));
+    float g=fract(sin(dot(gl_FragCoord.xy+time,vec2(12.9898,78.233)))*43758.5453)-.5;
+    gl_FragColor=vec4(c+g*.010,1.);}`, { map: { value: null }, px: { value: new T.Vector2() }, time: { value: 0 } })
+  // Marks where flames, water and screens are really seen, not those behind a wall.
+  const mark = new T.MeshBasicMaterial({ color: 0xffffff, side: T.DoubleSide }), behind = { uDepth: { value: null }, uScale: { value: new T.Vector2() } }
+  mark.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, behind)
+    shader.fragmentShader = 'uniform highp sampler2D uDepth;uniform vec2 uScale;\n' + shader.fragmentShader.replace('void main() {', 'void main() {\nif(gl_FragCoord.z>texture2D(uDepth,gl_FragCoord.xy*uScale).r+2e-5) discard;')
+  }
+  const gl = renderer.getContext()
+  let query = null, asking = false, alive = true
 
   const mix = pass('uniform sampler2D whole,lamp;uniform vec3 day,lit;void main(){vec3 a=texture2D(whole,vUv).rgb,b=texture2D(lamp,vUv).rgb;gl_FragColor=vec4(a*day+b*lit,1.);}',
     { whole: { value: null }, lamp: { value: null }, day: { value: null }, lit: { value: null } })
@@ -670,9 +727,14 @@ function photoArea({ renderer, info, lut }) {
 
   function resize(w, h) {
     if (target?.width === w && target.height === h) return
-    for (const t of [target, mirror, bloomA, bloomB]) t?.dispose()
+    for (const t of [target?.depthTexture, target, mirror, bloomA, bloomB, contact, held, veil]) t?.dispose()
+    still.reset()
     const make = (a, b, o = {}) => new T.WebGLRenderTarget(Math.max(1, a | 0), Math.max(1, b | 0), { type: T.HalfFloatType, depthBuffer: false, ...o })
     target = make(w, h, { depthBuffer: true, samples: 4 })
+    target.depthTexture = new T.DepthTexture(w, h, T.UnsignedIntType)
+    contact = make(w / 2, h / 2, { minFilter: T.NearestFilter, magFilter: T.LinearFilter })
+    held = make(w, h)
+    veil = make(w / 4, h / 4, { type: T.UnsignedByteType })
     mirror = make(w / 2, h / 2, { depthBuffer: true, generateMipmaps: true, minFilter: T.LinearMipmapLinearFilter })
     bloomA = make(w / 8, h / 8); bloomB = make(w / 8, h / 8)
     uniforms.uMirror.value = mirror.texture
@@ -774,6 +836,49 @@ function photoArea({ renderer, info, lut }) {
 
   function shade(material, to) { quad.material = material; renderer.setRenderTarget(to); quad.render(renderer) }
 
+  // Everything that changes the picture besides flames, water and screens.
+  function stance(camera, goal) {
+    const list = [...camera.matrixWorld.elements, ...camera.projectionMatrix.elements, goal, grade.uniforms.exposure.value, uniforms.uBodies.value, uniforms.uLamps.value, uniforms.uCutN.value]
+    for (const m of uniforms.uMove.value) list.push(...m.elements)
+    for (let i = 0; i < uniforms.uBodies.value; i++) list.push(...uniforms.uBody0.value[i], ...uniforms.uBody1.value[i], uniforms.uBodyGlow.value[i])
+    for (let i = 0; i < uniforms.uLamps.value; i++) list.push(...uniforms.uLampAt.value[i], ...uniforms.uLampColor.value[i])
+    for (let i = 0; i < uniforms.uCutN.value; i++) list.push(...uniforms.uCuts.value[i], ...uniforms.uCutY.value[i])
+    for (const twin of hung.values()) if (twin.visible) list.push(twin.id, ...twin.matrixWorld.elements)
+    list.push(...uniforms.uHole.value, ...uniforms.uHoleWay.value, ...uniforms.uSunLight.value, ...uniforms.uSunAt.value, scene.children.length, ...scene.children.map(o => +o.visible))
+    return list
+  }
+
+  // Where live effects show, the picture keeps following them instead of averaging.
+  function lively(camera, { scene: live, layer }) {
+    const { background, overrideMaterial } = live, mask = camera.layers.mask, clear = renderer.getClearColor(new T.Color()), alpha = renderer.getClearAlpha()
+    live.background = null
+    live.overrideMaterial = mark
+    camera.layers.set(layer)
+    renderer.setRenderTarget(veil)
+    renderer.setClearColor(0, 0)
+    renderer.clear()
+    behind.uDepth.value = target.depthTexture
+    behind.uScale.value.set(1 / veil.width, 1 / veil.height)
+    // The graphics card answers a frame or two later whether any of it is in sight.
+    if (asking && gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) { alive = !!gl.getQueryParameter(query, gl.QUERY_RESULT); asking = false }
+    const ask = !asking
+    if (ask) gl.beginQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE, query ??= gl.createQuery())
+    renderer.render(live, camera)
+    if (ask) { gl.endQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE); asking = true }
+    renderer.setClearColor(clear, alpha)
+    camera.layers.mask = mask
+    live.background = background
+    live.overrideMaterial = overrideMaterial
+    return alive
+  }
+
+  function present(time) {
+    show.uniforms.map.value = held.texture
+    show.uniforms.px.value.set(1 / held.width, 1 / held.height)
+    show.uniforms.time.value = time
+    shade(show, null)
+  }
+
   return {
     id: info.id, ready, loading, scene, parts,
     draw(camera, id, effects) {
@@ -786,7 +891,7 @@ function photoArea({ renderer, info, lut }) {
       const dim = lamp ? Math.max(0, 1 - Math.max(lamp.x, lamp.y, lamp.z)) : 0
       const goal = 2 ** (sun ? room.exposure - glare + sun.expose + sun.dark * .4 + dim * (room.exposure > 0 ? .9 + sun.dark * .2 : sun.dark * 1.1) : room.exposure + night * .4 + dim * (night > .5 ? 1.1 : room.exposure > 0 ? .9 : 0))
       // Rooms are exposed like their stills; ease between them as eyes would.
-      exposure.value += (goal - exposure.value) * (exposure.value ? .05 : 1)
+      exposure.value += (goal - exposure.value) * (exposure.value && Math.abs(goal - exposure.value) > goal * .004 ? .05 : 1)
       const size = renderer.getDrawingBufferSize(new T.Vector2()), mapping = toneMapping, shadows = renderer.shadowMap.needsUpdate
       renderer.toneMapping = T.NoToneMapping
       resize(size.x, size.y)
@@ -805,6 +910,17 @@ function photoArea({ renderer, info, lut }) {
       glow(effects?.glows, camera)
       const shadowed = info.suns ? castSun(performance.now()) : true
       if (info.suns) uniforms.uSunLight.value.copy(uniforms.uSunRGB.value).multiply(uniforms.uOutside.value).multiplyScalar(casters.length ? info.home.strength : 0)
+      const calm = settled && reflected && shadowed && !above?.under && exposure.value === goal
+      const n = Math.min(STILL, calm ? still.next(stance(camera, goal)) : (still.reset(), 0)), finish = () => {
+        renderer.toneMapping = mapping
+        renderer.shadowMap.enabled = wasAuto
+        renderer.shadowMap.needsUpdate = shadows
+      }
+      // Finished and nothing alive in view: show the kept picture, without drawing the room again.
+      if (n >= STILL && !(effects?.layer !== undefined && lively(camera, effects))) { present(show.uniforms.time.value); finish(); return false }
+      const lens = camera.projectionMatrix.elements, straight = [lens[8], lens[9]], [jx, jy] = subpixel(n % STILL)
+      lens[8] += 2 * jx / size.x; lens[9] += 2 * jy / size.y
+      camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert()
       if (room.mirror) reflect(camera, room.mirror[0])
       uniforms.uMirrorOn.value = room.mirror ? 1 : 0
       uniforms.uGain.value = goal
@@ -812,7 +928,22 @@ function photoArea({ renderer, info, lut }) {
       renderer.clear()
       renderer.render(scene, camera)
       if (above?.under) beneath(camera, effects.scene, above.under, wasAuto)
-      if (effects?.layer !== undefined) overlay(camera, effects)
+      grade.uniforms.veiled.value = 0
+      if (effects?.layer !== undefined) {
+        overlay(camera, effects)
+        if (renderer.info.render.calls) { lively(camera, effects); grade.uniforms.veiled.value = 1 } else alive = false
+      }
+      const deep = camera.isPerspectiveCamera
+      if (deep) {
+        const u = crease.uniforms
+        u.depth.value = target.depthTexture
+        u.px.value.set(1 / contact.width, 1 / contact.height)
+        u.lens.value.set(lens[0], lens[5], lens[8], lens[9]); u.zed.value.set(lens[10], lens[14])
+        u.turn.value = n * .618034 % 1; u.taps.value = n ? 12 : 8
+        shade(crease, contact)
+      }
+      lens[8] = straight[0]; lens[9] = straight[1]
+      camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert()
       bright.uniforms.map.value = target.texture
       shade(bright, bloomA)
       for (const k of [1, 3]) {
@@ -821,13 +952,22 @@ function photoArea({ renderer, info, lut }) {
       }
       grade.uniforms.map.value = target.texture
       grade.uniforms.glow.value = bloomA.texture
-      grade.uniforms.time.value = (grade.uniforms.time.value + 1) % 61
-      shade(grade, null)
-      renderer.toneMapping = mapping
-      renderer.shadowMap.enabled = wasAuto
-      renderer.shadowMap.needsUpdate = shadows
+      grade.uniforms.shade.value = contact.texture
+      grade.uniforms.veil.value = veil.texture
+      grade.uniforms.px.value.set(1 / contact.width, 1 / contact.height)
+      grade.uniforms.deep.value = deep ? .95 : 0
+      // Each still frame adds its share to the kept picture; the first one replaces it.
+      grade.uniforms.weight.value = 1 / (n + 1)
+      grade.transparent = n > 0
+      grade.blending = n > 0 ? T.NormalBlending : T.NoBlending
+      const { autoClear } = renderer
+      renderer.autoClear = false
+      shade(grade, held)
+      renderer.autoClear = autoClear
+      present((show.uniforms.time.value + 1) % 61)
+      finish()
       // Tells a caller that draws on demand whether the picture is still easing towards its final light.
-      return !settled || !reflected || !shadowed || Math.abs(goal - exposure.value) > goal * .004
+      return !settled || !reflected || !shadowed || exposure.value !== goal || calm && n < STILL
     },
     dispose() { closed = true; release() }
   }
@@ -841,10 +981,11 @@ function photoArea({ renderer, info, lut }) {
     })
   }
   function release() {
+    if (query) gl.deleteQuery(query)
     store?.stop()
     free(scene)
     if (shell) free(shell)
     sunTarget?.depthTexture.dispose()
-    for (const t of [...owned, sunTarget, solid, veiled, ...cut.values(), fold, black, target, mirror, bloomA, bloomB, bright, blur, grade, mix, quad]) t?.dispose()
+    for (const t of [...owned, sunTarget, solid, veiled, ...cut.values(), fold, black, target?.depthTexture, target, mirror, bloomA, bloomB, contact, held, veil, bright, blur, crease, grade, show, mark, mix, quad]) t?.dispose()
   }
 }

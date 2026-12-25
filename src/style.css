@@ -431,8 +431,10 @@ dialog.rc-tour[open]{display:block;position:fixed;inset:0;margin:0;width:100vw;h
 .rt-controls input{flex:1;min-width:0;accent-color:#91e2bb;color:inherit;background:none}
 .rt-controls output{width:58px;text-align:right}
 .rt-controls small{color:#bad0cc;line-height:1.6}
-.rt-pad{position:absolute;bottom:92px;width:94px;height:94px;border-radius:50%;display:none;place-items:center;background:#133d4055;border:1px solid #fffa;touch-action:none}
-.rt-pad i{width:38px;height:38px;border-radius:50%;background:#ffffffe0}
+.rt-screen{touch-action:none}
+.rt-pad{position:absolute;bottom:92px;width:104px;height:104px;border-radius:50%;display:none;place-items:center;background:#133d4040;border:1px solid #fff8;pointer-events:none;opacity:.75;transition:opacity .2s}
+.rt-pad.on{opacity:1;border-color:#fff}
+.rt-pad i{width:42px;height:42px;border-radius:50%;background:#ffffffe0}
 .rt-left{left:22px}.rt-right{right:22px}
 .rc-tour [hidden]{display:none!important}
 @media(pointer:coarse),(max-width:760px){
@@ -557,6 +559,8 @@ dialog.rc-tour[open]{display:block;position:fixed;inset:0;margin:0;width:100vw;h
 .client-link .client-ask small{flex:1 1 200px;color:var(--muted)}
 .client-ask button.primary{width:auto}
 .client-ask .client-field input{width:96px}
+.client-field.client-times{display:flex;align-items:center;gap:6px;color:var(--muted)}
+.client-field.client-times input{width:64px;min-height:32px}
 .clients-dialog summary{cursor:pointer;font-size:14px}
 @media(max-width:560px){.client-new{grid-template-columns:1fr}}
 .clients-dialog #clients-body .client-review{display:grid;flex:1 1 100%;justify-content:stretch;gap:6px;margin:0;padding:10px 12px;border-radius:8px;background:var(--fill);font-size:13px}

@@ -42,14 +42,14 @@ flowchart TB
 
 - `src/main.js` 保存当前楼层、房间、工具、昼夜和 A/B 方案，任何变化都重新调用一次 `render()`。
 - `src/clients.js` 管理客户文件夹 `private/clients/<编号>/`。每个文件夹就是一个项目根目录，网页、MCP、烘焙和分享都按同样的结构读写。`hubOf` 找到主项目，账号类设置只存在那里。`src/clients-panel.js` 是对应的界面，`server.mjs` 为每位客户另开一个本机端口。
-- 客户验收：规则在 `src/share/review.js`，访问程序 `worker.js` 和本机台账 `jobs.js` 共用。每次同意、验收和提意见在存储桶的 `reviews/<编号>/<版本>/` 各存一个文件，只增不改。版本号由内容决定，打包时写进 `share.json`。本机凭打包时生成的钥匙取回记录，存进 `private/share/reviews/`，桶里只有钥匙的摘要。
+- 客户验收：规则在 `src/share/review.js`，访问程序 `worker.js` 和本机台账 `jobs.js` 共用。每次同意、验收和提意见在存储桶的 `reviews/<编号>/<版本>/` 各存一个文件，只增不改。修改次数的上限写在 `share.json`，已用次数由访问程序数这条链接全部版本的意见记录得出，所以换新版不清零。版本号由内容决定，打包时写进 `share.json`。本机凭打包时生成的钥匙取回记录，存进 `private/share/reviews/`，桶里只有钥匙的摘要。
 - `src/panels.js` 是侧栏里可独立绘制的部分，`src/dom.js` 是创建按钮等元素的小工具。
 - `src/plan.js` 用 SVG 画平面，元素由 `src/svg.js` 创建。
 
 **三维**
 
 - `src/scene.js` 建立房屋并安排每一帧。灯光、线路和房间标签在 `src/stage.js`，镜头与手势在 `src/view.js`。
-- `src/sunlight.js` 计算太阳位置、日出日落和日照氛围，不依赖浏览器。`src/sun-panel.js` 是控制条。模拟开启时，`scene.js` 每帧先按完整房屋更新阴影，再恢复剖切后的画面。照片级画面由 `src/photo-walk.js` 自己计算阳光：天光用一张完整清晰度的贴图，各太阳方向的反弹光混成另一张小贴图，再用照片级几何画一张阴影图。
+- `src/sunlight.js` 计算太阳位置、日出日落和日照氛围，不依赖浏览器。`src/sun-panel.js` 是控制条。模拟开启时，`scene.js` 每帧先按完整房屋更新阴影，再恢复剖切后的画面。照片级画面由 `src/photo-walk.js` 自己计算阳光：天光用一张完整清晰度的贴图，各太阳方向的反弹光混成另一张小贴图，再用照片级几何画一张阴影图。成像顺序是：场景（同时留下深度）、按深度算细阴影、辉光、调色、多帧叠加、锐化和颗粒。镜头和光线都不动时，每帧错开不到一个像素，累计 `STILL` 帧求平均，之后只重复显示这张画面。看得见的火苗、水流、屏幕等单独标记，保持实时更新。任何输入变化都会从第一帧重新开始。
 - `src/surfaces.js` 管理墙地材质和换色过渡，没有贴图时由 `src/swatches.js` 画出木纹或石纹。
 - `src/furnish.js` 给房间配默认家具，基本造型在 `src/furnish-kit.js`，家电等专用造型在 `src/models.js`。
 

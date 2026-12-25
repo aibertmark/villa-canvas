@@ -123,13 +123,16 @@ export function navigation(p) {
     // 墙只在与人体高度范围重叠时阻挡：踏步顶端脚下的矮墙（低于一级踏步高度）不挡，上层护栏照常挡。
     const feet=floor(q,l)??roomElevation(zone.r)
     for(const v of lines) if(v.level===l&&v.y1>feet+.2&&v.y0<feet+1.8&&segmentGap(q,v.a,v.b)<pad+v.thick) return false
-    if(!ignoreDoors) for(const v of doors) {
+    // 已打开（或正在打开）的门扇不挡人，避免被转过来的门扇夹住。
+    if(!ignoreDoors) for(const v of doors) if(!v.giveWay) {
       if(v.level===l&&segmentGap(q,...doorSegment(v,v.progress||0))<pad+.025) return false
     }
+    // 家具之间可以侧身通过，比贴着墙和门框走窄一些。
+    const slim=Math.min(pad,.14)
     for(const v of boxes) if(v.level===l) {
       if(v.sample&&!nav.showSamples) continue
       const dx=x-v.center[0],dz=z-v.center[1],c=Math.cos(v.yaw),s=Math.sin(v.yaw)
-      if(Math.abs(dx*c-dz*s)<v.width/2+pad&&Math.abs(dx*s+dz*c)<v.depth/2+pad) return false
+      if(Math.abs(dx*c-dz*s)<v.width/2+slim&&Math.abs(dx*s+dz*c)<v.depth/2+slim) return false
     }
     return true
   }
@@ -153,7 +156,40 @@ export function navigation(p) {
     }
     return q
   }
-  const nav={zones,lines,boxes,openings,doors,ramps,inRoom,floor,clear,spawn,move,showSamples:true}
+  /** 与 move 相同，但正面顶到门框、墙角或家具边时，向能绕过去的一侧滑开。 */
+  function glide(q,l,dx,dz) {
+    const want=Math.hypot(dx,dz)
+    if(!want) return q
+    const ux=dx/want,uz=dz/want,next=move(q,l,dx,dz)
+    const gain=(from,to)=>(to[0]-from[0])*ux+(to[1]-from[1])*uz
+    if(gain(q,next)>want*.5) return next
+    const open=[true,true]
+    for(let s=.06;s<.4;s+=.06) for(const k of [0,1]) {
+      if(!open[k]) continue
+      const sign=k?-1:1,side=[q[0]-uz*s*sign,q[1]+ux*s*sign]
+      if(!clear(side,l)||!adjacent(floor(side,l),floor(q,l))) {open[k]=false;continue}
+      if(gain(side,move(side,l,ux*.3,uz*.3))>.26) return move(q,l,-uz*want*sign,ux*want*sign)
+    }
+    return next
+  }
+  const side=(a,b,q)=>(b[0]-a[0])*(q[1]-a[1])-(b[1]-a[1])*(q[0]-a[0])
+  const crosses=(a,b,c,d)=>side(a,b,c)*side(a,b,d)<0&&side(c,d,a)*side(c,d,b)<0
+  /** 沿 [ux,uz] 方向再走 reach 米内会遇到、且另一侧有房间的门。 */
+  function doorAhead(q,l,[ux,uz],reach=1.25) {
+    let hit=null,near=reach
+    for(const v of doors) if(v.level===l) {
+      const n=v.w.inward,off=(q[0]-v.center[0])*n[0]+(q[1]-v.center[1])*n[1],toward=ux*n[0]+uz*n[1]
+      if(off*toward>=0||Math.abs(toward)<.35) continue
+      const d=Math.abs(off/toward),u=(q[0]+ux*d-v.center[0])*v.w.dir[0]+(q[1]+uz*d-v.center[1])*v.w.dir[1]
+      if(d>=near||Math.abs(u)>v.o.width/2+.22) continue
+      const past=Math.sign(off)*-.45
+      if(!inRoom([v.center[0]+n[0]*past,v.center[1]+n[1]*past],l)) continue
+      if(lines.some(w=>w.level===l&&crosses(q,v.center,w.a,w.b))) continue
+      near=d;hit=v
+    }
+    return hit
+  }
+  const nav={zones,lines,boxes,openings,doors,ramps,inRoom,floor,clear,spawn,move,glide,doorAhead,showSamples:true}
   return nav
 }
 /** 隐形门：无框无拉手，门扇沿用墙面饰面，四周只留细缝。 */
