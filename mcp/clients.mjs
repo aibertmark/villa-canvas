@@ -20,7 +20,7 @@ export function clientTools(store, { define }) {
     actions: {
       list: { about: '列出客户、各自的链接和提醒。', run: async () => {
         const [clients, { links, reminders }] = await Promise.all([listClients(root()), ledger(root())])
-        const brief = id => links.filter(l => l.client === id).map(l => ({ id: l.id, title: l.title, state: l.state, expires: l.expires, daysLeft: l.daysLeft }))
+        const brief = id => links.filter(l => l.client === id).map(l => ({ id: l.id, title: l.title, state: l.state, expires: l.expires, daysLeft: l.daysLeft, ...(l.review && { review: l.review.state }) }))
         return { clients: clients.map(c => ({ ...c, folder: 'private/clients/' + c.id, links: brief(c.id) })), own: { id: OWN, links: brief(OWN) }, reminders }
       } },
       create: { about: '新建客户，得到一个只有一间空房的独立项目，不带任何已有设计。', need: ['name'], may: ['note', 'id'], run: async args => {

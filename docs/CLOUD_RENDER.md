@@ -150,6 +150,7 @@ npm run share:publish -- revoke <项目目录> <编号> wrangler:villa-shares
 | `guide` | 返回[完整做法](../skills/cloud-delivery/SKILL.md)，第一次使用先读 |
 | `status` | 查看可分享的楼层、已有链接、任务进度。传 `waitSeconds` 可等任务结束，最多 45 秒 |
 | `check` | 检查上传工具是否装好并登录 |
+| `review` | 取回客户的验收结果和修改意见。`pack` 的 `reviewDays` 设置验收天数，0 为不验收 |
 | `extend` | 延长有效期，只换线上的到期时间，不重新打包 |
 | `clean` | 清理已到期或已撤销的链接，删除线上文件和本机分享包 |
 | `setup` | 首次使用时填 `bucket`（如 `wrangler:villa-shares`）和 `site`（如 `https://view.example.com`），只存在本机 |

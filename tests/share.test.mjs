@@ -60,7 +60,10 @@ test('客户页面的程序文件里没有编辑器和写入接口', async () =>
   const files = await pageFiles()
   for (const name of ['src/main.js', 'src/editor.js', 'src/library.js']) assert.ok(!files.has(name), name)
   for (const name of ['src/photo-packed.js', 'src/photo-codec-worker.js', 'src/photo-codec.js']) assert.ok(files.has(name), name)
-  for (const [name, text] of files) if (name.startsWith('src/')) assert.doesNotMatch(text, /method:\s*'(?:PUT|POST|DELETE)'/, name)
+  for (const [name, text] of files) if (name.startsWith('src/') && name !== 'src/share/review-page.js') assert.doesNotMatch(text, /method:\s*'(?:PUT|POST|DELETE)'/, name)
+  // 唯一能提交的地方是验收，且只提交到这个链接自己的 review。
+  const review = files.get('src/share/review-page.js')
+  assert.equal(review.match(/fetch\(/g).length, 1); assert.match(review, /fetch\(here, body && \{ method: 'POST'/); assert.match(review, /const here = new URL\('review', location\.href/)
 })
 
 const raw = (port, path, method = 'GET') => new Promise((resolve, reject) => {

@@ -1,13 +1,21 @@
-// 客户打开链接看到的页面：只有封面和照片级漫游，没有编辑、图纸和任何写入接口。
+// 客户打开链接看到的页面：封面、照片级漫游，以及可选的验收。没有编辑和图纸。
 import { createScene } from '../scene.js'
 import { sunPanel } from '../sun-panel.js'
+import { passGate, reviewButton } from './review-page.js'
 
 const $ = id => document.getElementById(id)
 const enter = $('enter'), hint = $('hint')
 const say = text => { hint.textContent = text }
+// 打包时写在页面上。没有验收的链接直接打开。
+const review = 'review' in document.body.dataset
 const asset = name => new URL('../../' + name, import.meta.url).href
 
 async function open() {
+  if (review) {
+    enter.hidden = true
+    await passGate(document.querySelector('.share-cover'), enter)
+    enter.hidden = false
+  }
   const res = await fetch(asset('project.json'))
   if (!res.ok) throw Error('资料载入失败')
   const project = await res.json(), { title, bytes, first = Object.keys(bytes), start: room, sun: sunny } = project.share
@@ -31,6 +39,7 @@ async function open() {
     const tour = document.querySelector('dialog.rc-tour')
     if (!tour) throw Error(hint.textContent || '无法进入漫游')
     cover(tour)
+    if (review) reviewButton(tour)
   }
   function cover(tour) {
     const box = document.createElement('div'), bar = document.createElement('progress'), text = document.createElement('p'), rest = document.createElement('p')
@@ -66,4 +75,4 @@ async function open() {
   if (matchMedia('(pointer:coarse)').matches) say('手机内存有限，画面可能无法完整载入，建议用电脑打开。')
 }
 
-open().catch(e => { console.error(e); enter.textContent = '无法打开'; say('资料载入失败，请刷新重试。') })
+open().catch(e => { console.error(e); enter.textContent = '无法打开'; enter.hidden = false; say('资料载入失败，请刷新重试。') })

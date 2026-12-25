@@ -42,6 +42,7 @@ flowchart TB
 
 - `src/main.js` 保存当前楼层、房间、工具、昼夜和 A/B 方案，任何变化都重新调用一次 `render()`。
 - `src/clients.js` 管理客户文件夹 `private/clients/<编号>/`。每个文件夹就是一个项目根目录，网页、MCP、烘焙和分享都按同样的结构读写。`hubOf` 找到主项目，账号类设置只存在那里。`src/clients-panel.js` 是对应的界面，`server.mjs` 为每位客户另开一个本机端口。
+- 客户验收：规则在 `src/share/review.js`，访问程序 `worker.js` 和本机台账 `jobs.js` 共用。每次同意、验收和提意见在存储桶的 `reviews/<编号>/<版本>/` 各存一个文件，只增不改。版本号由内容决定，打包时写进 `share.json`。本机凭打包时生成的钥匙取回记录，存进 `private/share/reviews/`，桶里只有钥匙的摘要。
 - `src/panels.js` 是侧栏里可独立绘制的部分，`src/dom.js` 是创建按钮等元素的小工具。
 - `src/plan.js` 用 SVG 画平面，元素由 `src/svg.js` 创建。
 

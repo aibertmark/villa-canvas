@@ -559,3 +559,10 @@ dialog.rc-tour[open]{display:block;position:fixed;inset:0;margin:0;width:100vw;h
 .client-ask .client-field input{width:96px}
 .clients-dialog summary{cursor:pointer;font-size:14px}
 @media(max-width:560px){.client-new{grid-template-columns:1fr}}
+.clients-dialog #clients-body .client-review{display:grid;flex:1 1 100%;justify-content:stretch;gap:6px;margin:0;padding:10px 12px;border-radius:8px;background:var(--fill);font-size:13px}
+.clients-dialog #clients-body .client-review:is([data-state=accepted],[data-state=auto]){background:var(--tint)}
+.clients-dialog #clients-body .client-review:is([data-state=changes],[data-state=stopped]){background:#fbefe7}
+.client-review blockquote{margin:0;padding:6px 10px;border-radius:6px;background:#fff}
+.client-review blockquote p{white-space:pre-wrap;overflow-wrap:anywhere}
+.clients-dialog #clients-body .client-review .save-bar-acts{justify-content:flex-start;flex-wrap:wrap;margin:0}
+.client-link .client-review small{color:var(--muted)}
