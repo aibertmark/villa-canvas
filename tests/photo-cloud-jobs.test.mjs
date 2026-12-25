@@ -43,7 +43,7 @@ case "$1" in --auth=*) shift;; esac
 echo "$1 $2 $3" >> '${log}'
 case "$1" in
   version) echo 1.0;;
-  usage) echo 'Current balance: 12.50 compute units'; echo "Active assignments: $(grep -c . '${open}')";;
+  usage) [ -f '${root}/drop' ] && rm '${root}/drop' && exit 1; echo 'Current balance: 12.50 compute units'; echo "Active assignments: $(grep -c . '${open}')";;
   sessions) while read -r n; do echo "[$n] T4"; done < '${open}';;
   new) echo "$3" >> '${open}';;
   stop) grep -v "$3" '${open}' > '${open}.new'; mv '${open}.new' '${open}';;
@@ -61,6 +61,8 @@ test('从系统设置里取代理，没有开启时不设置', () => {
 
 test('云端烘焙：预演不申请显卡，没有同意不开始，停止后会话一定关闭', async t => {
   const { root, at, calls, sessions } = await project(t), { bake } = await connect(t, { root })
+  // One dropped connection is not a missing sign-in.
+  await writeFile(join(root, 'drop'), '')
   const plan = await bake({ action: 'photo_cloud', zones: ['g'], dryRun: true })
   assert.equal(plan.computeUnits, 12.5, plan.failed); assert.equal(plan.gpu, 'T4')
   assert.match((await bake({ action: 'photo_cloud', zones: ['x'], dryRun: true })).failed, /楼层无效/)

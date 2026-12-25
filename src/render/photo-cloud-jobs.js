@@ -13,10 +13,16 @@ import { photoState } from './photo-jobs.js'
 const home = root => path.join(root, 'private', 'photo-cloud')
 const sum = list => list.reduce((a, b) => a + b, 0)
 
-async function colab(root, args, timeout = 30000) {
+async function colab(root, args, timeout = 15000) {
   const [{ available, binary }, cfg, env] = await Promise.all([findColabBinary(), loadCloudConfig({ root }), toolEnv()])
   if (!available) throw Error('没有找到 colab 命令。请用户安装：uv tool install google-colab-cli，再在终端运行 colab sessions 完成登录。')
-  return new Promise((resolve, reject) => execFile(binary, ['--auth=' + cfg.colabAuth, ...args], { env, timeout }, (e, out, err) => e ? reject(Error('Colab 没有正常回应，可能是没有登录或网络不通。请用户在终端运行 colab sessions 检查。')) : resolve(out + err)))
+  // 家里的网络偶尔会断一下，这里的查询和关闭都可以重复执行。
+  for (let i = 1; ; i++) {
+    const { error, text } = await new Promise(done => execFile(binary, ['--auth=' + cfg.colabAuth, ...args], { env, timeout }, (error, out, err) => done({ error, text: out + err })))
+    if (!error) return text
+    if (i === 3) throw Error('Colab 连续三次没有正常回应，可能是没有登录或网络不通。请用户在终端运行 colab sessions 检查。')
+    await new Promise(r => setTimeout(r, 1000 * i))
+  }
 }
 
 /** 账号里的余额和正在计费的会话数。读不到时为 null。 */
@@ -55,7 +61,7 @@ export async function planCloud(root, { zones, gpu }) {
   if (photo.job?.state === 'running') throw Error('本机正在更新照片级画面，请等它完成或先停止。')
   if ((await currentJob(home(root)))?.state === 'running') throw Error('已有云端烘焙在进行，请用 photo_cloud_status 查看。')
   if (!(await findBlenderBinary()).available) throw Error('没有找到 Blender。建模这一步在本机做，请先安装。')
-  const disk = await statfs(root), free = disk.bavail * disk.bsize / 1e9, need = .7 + .6 * zones.length
+  const disk = await statfs(root), free = disk.bavail * disk.bsize / 1e9, need = 1.1 + .6 * zones.length
   if (free < need) throw Error(`磁盘只剩 ${free.toFixed(1)} GB，至少需要 ${need.toFixed(1)} GB。请用户腾出空间，不要自行删除用户的文件。`)
   const { computeUnits, activeSessions } = await account(root)
   if (computeUnits !== null && computeUnits <= 0) throw Error('Colab 计算单元已用完，请用户自己充值。')

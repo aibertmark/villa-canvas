@@ -17,7 +17,8 @@ const thisScript = import.meta.filename
 const repo = path.resolve(import.meta.dirname, '../..')
 const tools = path.join(repo, 'blender')
 const REMOTE = '/content/photo'
-const PART = 8 << 20
+// Small parts: on a slow line six of them still arrive within the time limit of one call.
+const PART = 4 << 20, PART_TIME = 300000, PATIENCE = 20 * 60000
 const wait = ms => new Promise(r => setTimeout(r, ms))
 const sha = data => createHash('sha256').update(data).digest('hex')
 const readJson = async (file, fallback) => { try { return JSON.parse(await readFile(file, 'utf8')) } catch (e) { if (e.code === 'ENOENT' && fallback !== undefined) return fallback; throw e } }
@@ -45,22 +46,28 @@ export function cloudJob(project, house, zone) {
     house: { ...shared, zones: { [zone]: config } }, sign: zoneSignature(project, own), label, lids: lids(project, own.rooms) }
 }
 
-/** Runs tasks with a few workers. Every task is retried, because a home connection drops now and then. */
+/** Gives up only when nothing at all has got through for a while. A slow line is no reason to throw a finished bake away. */
+export function patience(limit = PATIENCE, clock = Date.now) {
+  let last = clock()
+  return { moved: () => { last = clock() }, over: () => clock() - last > limit }
+}
+
+/** Runs tasks with a few workers. Every task is retried, because a home connection drops now and then. `tries` is a number or tells when to give up. */
 export async function pool(tasks, width, tries = 5, pause = 2000) {
   let next = 0
   await Promise.all(Array.from({ length: Math.min(width, tasks.length) }, async () => {
     while (next < tasks.length) {
       const task = tasks[next++]
-      for (let i = 1; ; i++) try { await task(); break } catch (e) { if (i >= tries || e.name === 'AbortError') { next = tasks.length; throw e } await wait(pause * i) }
+      for (let i = 1; ; i++) try { await task(); break } catch (e) { if (e.name === 'AbortError' || (typeof tries === 'function' ? tries() : i >= tries)) { next = tasks.length; throw e } await wait(pause * Math.min(i, 5)) }
     }
   }))
 }
 
 /** Unpacks the result while it arrives. A part is deleted as soon as it is unpacked, so the disk holds the result only once. */
-export async function receive(sums, whole, folder, get, temp = folder, width = 6) {
+export async function receive(sums, whole, folder, get, temp = folder, width = 6, still = null) {
   const slots = sums.map(() => Promise.withResolvers()), stop = e => slots.forEach(s => s.reject(e))
   slots.forEach(s => s.promise.catch(() => {}))
-  const tar = spawn('tar', ['-xf', '-', '-C', folder], { stdio: ['pipe', 'ignore', 'pipe'] })
+  const tar = spawn('tar', ['-xzf', '-', '-C', folder], { stdio: ['pipe', 'ignore', 'pipe'] })
   let why = ''
   tar.stderr.on('data', d => { why = (why + d).slice(-300) })
   tar.stdin.on('error', () => {})
@@ -84,7 +91,8 @@ export async function receive(sums, whole, folder, get, temp = folder, width = 6
     const data = await readFile(part(i))
     if (sha(data) !== sum) throw Error('下载校验失败')
     slots[i].resolve(data)
-  }), width)
+    still?.moved()
+  }), width, still?.over)
   fetchAll.catch(stop)
   try { await Promise.all([fetchAll, unpack()]) } catch (e) { tar.kill(); throw e }
 }
@@ -97,7 +105,7 @@ export async function bakeInCloud(root, zone, { gpu, keep = false, minutes = 180
   if (!colab.available) throw Error('没有找到 colab 命令，请先安装 google-colab-cli。')
   const disk = await statfs(home), free = disk.bavail * disk.bsize
   // Checked before anything is billed. The scene and the result of a floor need up to this much.
-  if (free < (await readJson(path.join(home, 'session.json'), null) ? .6e9 : 1.2e9)) throw Error(`磁盘只剩 ${(free / 1e9).toFixed(1)} GB，请先腾出空间。`)
+  if (free < (await readJson(path.join(home, 'session.json'), null) ? 1e9 : 1.6e9)) throw Error(`磁盘只剩 ${(free / 1e9).toFixed(1)} GB，请先腾出空间。`)
   const seconds = {}, timed = async (name, work) => { const t = Date.now(); try { return await work() } finally { seconds[name] = Math.round((Date.now() - t) / 1000); say(`${name} ${seconds[name]} s`) } }
 
   // Zero zones: only brings scene/final.blend up to date.
@@ -126,8 +134,9 @@ export async function bakeInCloud(root, zone, { gpu, keep = false, minutes = 180
   const temp = path.join(home, 'tmp-' + process.pid)
   await mkdir(temp, { recursive: true })
   const run = (args, timeout = 300000) => exec(colab.binary, ['--auth=' + cfg.colabAuth, ...args], { timeout, maxBuffer: 1 << 26, ...(args[0] !== 'stop' && { signal }) })
+    .catch(e => { throw e.name === 'AbortError' ? e : Error(`colab ${args[0]} ${e.killed ? '超时' : '失败'}：${((e.stderr || '') + (e.stdout || '')).trim().slice(-200) || '没有返回信息'}`) })
   // Every call is short. One that hangs has lost its connection, and a retry gets through.
-  const on = (cmd, ...args) => run([cmd, '-s', session.name, ...args], cmd === 'exec' ? 45000 : 180000)
+  const on = (cmd, ...args) => run([cmd, '-s', session.name, ...args], cmd === 'exec' ? 45000 : PART_TIME)
   /** Runs Python in the notebook kernel and returns what it printed after the marker. */
   const remote = async (code, tries = 5) => {
     const file = path.join(temp, randomUUID() + '.py')
@@ -170,6 +179,7 @@ os.makedirs('${REMOTE}/tools',exist_ok=True); os.makedirs('${REMOTE}/scene',exis
 f='${REMOTE}/scene/final.blend'
 print('PHOTO:'+json.dumps({'scene':hashlib.sha256(open(f,'rb').read()).hexdigest() if os.path.exists(f) else None,'parts':{n:hashlib.sha256(open('${REMOTE}/up/'+n,'rb').read()).hexdigest() for n in os.listdir('${REMOTE}/up')}}))`)
       const tasks = []
+      const still = patience()
       for (const [name, data] of files) tasks.push(async () => {
         const file = path.join(temp, name.replace('/', '_'))
         await writeFile(file, data)
@@ -193,10 +203,11 @@ print('PHOTO:'+json.dumps({'scene':hashlib.sha256(open(f,'rb').read()).hexdigest
           try { const data = Buffer.alloc(p.length); await h.read(data, 0, p.length, p.at); await writeFile(file, data) } finally { await h.close() }
           await on('upload', file, REMOTE + '/up/' + p.name)
           await rm(file)
+          still.moved()
           if (++sent % 5 === 0 || sent === todo.length) say(`  已上传 ${sent}/${todo.length} 块，${(sent * PART / 1048576 / ((Date.now() - t) / 1000)).toFixed(1)} MB/s`)
         })
       }
-      await pool(tasks, 6)
+      await pool(tasks, 6, still.over)
       if (parts.length) {
         const ok = await remote(`import os,hashlib,json,shutil
 want=${JSON.stringify(parts.map(p => p.name))}; h=hashlib.sha256(); f='${REMOTE}/scene/final.blend'
@@ -231,10 +242,16 @@ print('PHOTO:'+json.dumps(good))`)
     const out = path.join(home, 'out')
     await timed('下载', async () => {
       const { parts, sha256 } = state.result, fresh = out + '.new'
-      // The previous result of this floor goes first: a home disk rarely has room for both.
-      for (const old of [out, fresh]) await rm(old, { recursive: true, force: true })
+      await rm(fresh, { recursive: true, force: true })
       await mkdir(fresh)
-      await receive(parts, sha256, fresh, async (i, file) => { await on('download', `${REMOTE}/parts/${i}`, file) }, temp)
+      const t = Date.now()
+      let got = 0
+      await receive(parts, sha256, fresh, async (i, file) => {
+        await on('download', `${REMOTE}/parts/${i}`, file)
+        if (++got % 10 === 0 || got === parts.length) say(`  已下载 ${got}/${parts.length} 块，${(got * PART / 1048576 / ((Date.now() - t) / 1000)).toFixed(1)} MB/s`)
+      }, temp, 6, patience())
+      // The previous result goes only now, so that a failed download leaves it usable.
+      await rm(out, { recursive: true, force: true })
       await rename(fresh, out)
     })
     finished = true

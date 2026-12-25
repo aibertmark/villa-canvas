@@ -4,9 +4,9 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { promisify } from 'node:util'
-import { cloudJob, pool, publishCloud, receive } from '../src/render/photo-cloud.js'
+import { cloudJob, patience, pool, publishCloud, receive } from '../src/render/photo-cloud.js'
 import { zoneSteps } from '../src/render/photo-jobs.js'
 
 const example = JSON.parse(await readFile(new URL('../example/project.json', import.meta.url), 'utf8'))
@@ -31,15 +31,21 @@ test('传输断开会重试，一直失败才报错', async () => {
   await pool([async () => { if (++calls < 3) throw Error('断开'); done.push(1) }, async () => { done.push(2) }], 2, 5, 1)
   assert.deepEqual(done.sort(), [1, 2])
   await assert.rejects(pool([async () => { throw Error('一直断开') }], 1, 2, 1), /一直断开/)
+  // On a slow line the number of tries does not matter as long as something gets through now and then.
+  let time = 0, tries = 0
+  const still = patience(100, () => time)
+  await pool([async () => { time += 60; if (++tries % 2) still.moved(); if (tries < 9) throw Error('慢') }], 1, still.over, 0)
+  assert.equal(tries, 9)
+  await assert.rejects(pool([async () => { time += 60; throw Error('没有进展') }], 1, still.over, 0), /没有进展/)
 })
 
 test('成品边下载边解包，分块用完即删，损坏时报错', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'photo-receive-')), sum = d => createHash('sha256').update(d).digest('hex')
   t.after(() => rm(dir, { recursive: true, force: true }))
   for (const d of ['src', 'temp', 'out', 'bad']) await mkdir(join(dir, d))
-  const body = Buffer.alloc(300000, 'light')
+  const body = randomBytes(300000)
   await writeFile(join(dir, 'src', 'g_A.glb'), body)
-  await promisify(execFile)('tar', ['-cf', join(dir, 'all.tar'), '-C', join(dir, 'src'), '.'])
+  await promisify(execFile)('tar', ['-czf', join(dir, 'all.tar'), '-C', join(dir, 'src'), '.'])
   const all = await readFile(join(dir, 'all.tar')), parts = []
   for (let at = 0; at < all.length; at += 50000) parts.push(all.subarray(at, at + 50000))
   let dropped = 0
