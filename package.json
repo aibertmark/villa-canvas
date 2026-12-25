@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "description": "本机运行的多层住宅设计工具：平面编辑、三维与照片级漫游、水电施工图、Blender 渲染和 MCP 接口。",
-  "license": "MIT",
+  "license": "GPL-3.0-only",
   "type": "module",
   "engines": { "node": ">=22" },
   "scripts": {

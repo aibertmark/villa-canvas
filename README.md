@@ -280,3 +280,11 @@ uv pip install --python private/photo-studio/.venv/bin/python -r blender/photo_r
 材质可以通过 `rc_set_style_and_lighting` 的 `upsert_material` 设置 `texture`、`normalMap`、`roughnessMap`，均为项目素材目录中的图片文件名。颜色使用 sRGB，法线和粗糙度按数据通道读取。只有带有效贴图或模型的项目才能展示相应细节。
 
 当前漫游使用实时三维模型、静态房间探针和地面间接光。屏幕之外的物体不能参与屏幕空间反射，动态设备不会触发全屋重烘焙。固定机位 AI 照片可用于对照，无法替代三维几何。
+
+## 许可证
+
+Copyright (c) 2026 aibertmark
+
+本项目以 [GPL-3.0](LICENSE)（`GPL-3.0-only`）发布，不附带任何担保。分发本项目或修改版时，须以同一许可证提供完整源代码。改用 GPL 之前公开的版本仍按 MIT 授权。
+
+依赖库以及你自行导入的模型、贴图和字体，各自遵循原来的许可证。
