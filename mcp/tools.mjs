@@ -1,5 +1,6 @@
 import { interactionTools } from './interaction.mjs'
 import { photoStatus, startPhoto, stopPhoto } from '../src/render/photo-jobs.js'
+import { cloudStatus, planCloud, startCloud, stopCloud, undoCloud, useCloud } from '../src/render/photo-cloud-jobs.js'
 import { libraryTools } from './library.mjs'
 import { shareTools } from './share.mjs'
 import { validateProject } from '../src/validate.js'
@@ -1006,6 +1007,8 @@ export function createTools(store) {
       seconds:int(30,3600,'单房间最长秒数').optional(), force:flag('重算已有结果').optional(),
       rate:int(1,1000000,'每 GPU 小时估算美分').optional(), budget:int(1,100000000,'累计预算美分').optional(),
       zones: z.array(z.string().regex(/^[a-z0-9]{1,16}$/)).min(1).max(12).describe('照片级楼层 ID，见 photo_status').optional(),
+      gpu: choice(['T4','L4','A100','H100'],'photo_cloud 的显卡，省略时用渲染设置里的型号，没有空余时换成 T4').optional(),
+      account: flag('photo_cloud_status 是否查询 Colab 余额和会话数').optional(),
       quality: choice(['standard','balanced','high'],'普通、均衡或高画质漫游').optional(),
       exportGlb: flag('同时导出 GLB').optional(), collection: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/).describe('只导出指定集合').optional(), room: roomKey.optional(), scheme: scheme.optional(), dryRun: dryRun.optional(),
       backend: choice(['local-metal', 'modal', 'runpod', 'colab-cli', 'colab-drive'], '默认 local-metal').optional(), engine: choice(['cycles', 'eevee'], '引擎').optional(), samples: int(1, 4096, '采样').optional(),
@@ -1049,6 +1052,17 @@ export function createTools(store) {
         return {job:await startPhoto(store.root,a.zones)}
       }},
       photo_stop: {about:'停止照片级更新。做完的步骤会保留，原画面不受影响。',run:async()=>{store.writable();return {job:await stopPhoto(store.root)}}},
+      photo_cloud: {about:'在 Colab GPU 上计算照片级楼层，每层约 40 分钟，后台执行。先读 rc_share_link 的 guide，再 dryRun 查看余额、时间和上传内容，征得用户同意后传 confirmCloud=true。',need:['zones'],may:['gpu','dryRun','confirmCloud'],run:async a=>{
+        store.writable()
+        const plan=await planCloud(store.root,a)
+        if(a.dryRun)return {dryRun:true,...plan}
+        if(a.confirmCloud!==true)throw Error('云端烘焙会上传场景并消耗计算单元，须先征得用户同意并传 confirmCloud=true。')
+        return {...plan,job:await startCloud(store.root,a)}
+      }},
+      photo_cloud_status: {about:'云端烘焙的进度、各楼层的云端成品，以及有没有未关闭的会话。结束后传 account=true 核对会话数。',may:['waitSeconds','account'],run:async a=>{store.writable();return cloudStatus(store.root,{seconds:a.waitSeconds,account:a.account})}},
+      photo_cloud_stop: {about:'停止云端烘焙并关闭会话，不再计费。状态里有 warning 时也用它。',run:async()=>{store.writable();return stopCloud(store.root)}},
+      photo_cloud_use: {about:'用云端成品换下现有画面，原画面留着可退回。先征得用户同意，换上后按 photo_guide 验收。',need:['zones'],run:async a=>{store.writable();const zones=[];for(const z of a.zones)zones.push(await useCloud(store.root,z));return {zones}}},
+      photo_cloud_undo: {about:'退回换上云端成品之前的画面。',need:['zones'],run:async a=>{store.writable();const zones=[];for(const z of a.zones)zones.push(await undoCloud(store.root,z));return {zones}}},
       walk_status: {about:'查询漫游默认画质、各房间烘焙状态和材质贴图。照片级画面另查 photo_status。',may:['scheme'],run:async ({scheme})=>{
         const {project:p}=await store.view(scheme)
         return {quality:p.render?.walkQuality||'standard',sky:p.render?.walkSky||null,rooms:p.rooms.map(r=>{

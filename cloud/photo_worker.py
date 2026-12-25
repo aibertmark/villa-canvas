@@ -88,11 +88,11 @@ def command(zone, step):
 
 def pack(zone):
     """Everything the browser needs, split so that a broken download only repeats one part."""
-    result = HERE / 'result.tar'
-    with tarfile.open(result, 'w') as tar:
+    result = HERE / 'result.tar.gz'
+    with tarfile.open(result, 'w:gz', compresslevel=6) as tar:
         for f in sorted((HERE / f'out-{zone}').iterdir()):
             tar.add(f, f.name)
-    whole, parts, size = hashlib.sha256(), [], 16 << 20
+    whole, parts, size = hashlib.sha256(), [], 4 << 20
     shutil.rmtree(HERE / 'parts', ignore_errors=True)
     (HERE / 'parts').mkdir()
     with open(result, 'rb') as f:

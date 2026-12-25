@@ -69,9 +69,10 @@ async function jobOf(root) {
 const publicJob = job => job && { id: job.id, state: job.state, zones: job.zones, zone: job.zone, step: job.step, done: job.done, total: job.total,
   leftSeconds: job.leftSeconds, startedAt: job.startedAt, finishedAt: job.finishedAt || null, error: job.error || null }
 
-export async function photoStatus(root) {
+/** For the other jobs: also why a bake is impossible anywhere (`blocked`), and what each floor's picture depends on (`signs`). */
+export async function photoState(root) {
   const { dir, house, reference, project } = await setup(root)
-  if (!house || !reference || !project) return { ready: false, reason: '这个项目还没有照片级配置。', zones: [], job: null }
+  if (!house || !reference || !project) return { ready: false, reason: '这个项目还没有照片级配置。', blocked: '这个项目还没有照片级配置。', zones: [], job: null }
   const manifest = await readJson(path.join(output(root), 'manifest.json'), { sets: [] })
   const [job, state] = await Promise.all([jobOf(root), readJson(path.join(dir, 'state.json'), {})])
   const known = new Set(project.rooms.map(r => r.id))
@@ -85,9 +86,13 @@ export async function photoStatus(root) {
   const outline = changedOutline(project, reference)
   if (!zones.length) reason = '这个项目还没有照片级配置。'
   else if (outline.length) reason = '房间的轮廓、标高或层高改了（' + outline.map(id => project.rooms.find(r => r.id === id)?.name || id).join('、') + '），需要先重新设置照片级分区，不能直接更新。'
-  else if (!await exists(pythonOf(dir))) reason = '缺少照片级所需的 Python 环境，安装方法见 README。'
-  return { ready: !reason, reason, zones, job: publicJob(job) }
+  // A cloud bake builds here but does not need the local Python.
+  const blocked = reason
+  if (!reason && !await exists(pythonOf(dir))) reason = '缺少照片级所需的 Python 环境，安装方法见 README。'
+  return { ready: !reason, reason, blocked, signs: Object.fromEntries(zones.map(z => [z.id, zoneSignature(project, house.zones[z.id])])), zones, job: publicJob(job) }
 }
+
+export const photoStatus = async root => { const { blocked, signs, ...shown } = await photoState(root); return shown }
 
 export async function startPhoto(root, ids) {
   const status = await photoStatus(root)

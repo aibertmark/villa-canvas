@@ -154,7 +154,7 @@ Antigravity、Cursor 与 Claude Desktop 使用 JSON 配置，文件位置见[架
 - 导入本机模型、图片、HDR、DXF：`rc_edit_furniture` 的 `import_asset`。
 - 识图与尺寸核验：`rc_floorplan`。识图上传户型图到云端视觉模型，需 `allowCloudAI`。
 - AI 写实精修：`rc_blender_and_render` 的 `enhance`，需 `confirmCloud`。可附最多 3 张风格参考图（`referenceAssets`），默认按参考图识别材质、配色与光线，只学风格不改布局；查看器的精修面板同样支持多张参考图。
-- 客户链接：`rc_share_link` 打包、本机预览、上传、更新和撤销只读链接。`publish` 与 `revoke` 会改变线上内容，需 `confirmOnline`。准备工作见[把成品发给客户看](docs/CLOUD_RENDER.md#把成品发给客户看)。
+- 客户链接：`rc_share_link` 打包、本机预览、上传、更新和撤销只读链接。`publish` 与 `revoke` 会改变线上内容，需 `confirmOnline`。完整做法见[云端烘焙与客户链接](skills/cloud-delivery/SKILL.md)，`guide` 返回同一份内容。
 - Poly Haven 与 BlenderKit 素材：`rc_asset_library`，搜索只发关键词，下载需 `confirmDownload`。
 
 需要确认参数的动作都会上传数据或从外网下载，调用前须征得用户同意。渲染服务密钥、本地视频、全屏、VR 与音频授权仅在浏览器中设置。
@@ -269,6 +269,9 @@ uv pip install --python private/photo-studio/.venv/bin/python -r blender/photo_r
 | `photo_status` | 查询照片级画面每层是否最新，以及后台更新进度。 |
 | `photo_update` | 在本机后台更新照片级画面。`zones` 省略时只更新过期的楼层，先用 `dryRun: true` 查看范围与时间。 |
 | `photo_stop` | 停止更新，已完成的步骤保留。 |
+| `photo_cloud` | 在 Colab GPU 上计算照片级楼层，先用 `dryRun: true` 查看，执行需 `confirmCloud`。做法见[云端烘焙与客户链接](skills/cloud-delivery/SKILL.md)。 |
+| `photo_cloud_status`、`photo_cloud_stop` | 查询云端进度和未关闭的会话，停止并关闭会话。 |
+| `photo_cloud_use`、`photo_cloud_undo` | 换上云端成品，或退回原来的画面。 |
 
 例如，在已保存的本地项目中，对 ID 为 lounge 的房间运行以下操作。
 

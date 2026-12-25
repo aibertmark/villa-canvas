@@ -45,7 +45,9 @@ npm run photo:cloud -- . f1 L4
 4. `cloud/photo_worker.py` 在云端逐步计算，每步记入 `progress.json`。
 5. 下载成品并校验，放在 `private/photo-cloud/<分区>/out`，耗时写在同一目录的 `report.json`，然后关闭会话。
 
-成品不会自动替换现有画面。看过之后调用 `photo-cloud.js` 的 `publishCloud(root, zone)` 换上，设计在此期间改过则会拒绝。
+通过 MCP 用 `rc_blender_and_render` 的 `photo_cloud`，任务在后台执行。完整步骤和故障处理见[云端烘焙与客户链接](../skills/cloud-delivery/SKILL.md)。
+
+成品不会自动替换现有画面。`photo_cloud_use` 换上，设计在此期间改过则会拒绝；原画面留在 `private/photo-cloud/<分区>/before`，`photo_cloud_undo` 可退回。
 
 会话在成功和失败时都会关闭。加 `--keep` 时，失败的会话留着，重新运行同一条命令会从出错的那一步继续；留着的会话一直计费，用完运行 `colab stop -s <名称>`。本机程序被强行结束时也要这样检查一次。
 
@@ -145,6 +147,7 @@ npm run share:publish -- revoke <项目目录> <编号> wrangler:villa-shares
 
 | action | 用法 |
 | --- | --- |
+| `guide` | 返回[完整做法](../skills/cloud-delivery/SKILL.md)，第一次使用先读 |
 | `status` | 查看可分享的楼层、已有链接、任务进度。传 `waitSeconds` 可等任务结束，最多 45 秒 |
 | `check` | 检查上传工具是否装好并登录 |
 | `setup` | 首次使用时填 `bucket`（如 `wrangler:villa-shares`）和 `site`（如 `https://view.example.com`），只存在本机 |
