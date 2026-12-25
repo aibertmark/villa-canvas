@@ -29,6 +29,27 @@ MCP 的 rc_blender_and_render 与本地 POST /api/render/flow 共用 flow_status
 - Colab CLI 需登录并配置 GPU。Modal 和 RunPod 需重新部署本目录 Worker，配置端点与令牌。本机安装 AWS CLI，双方设置 RC_BAKE_BUCKET，私有 S3 桶 rc-walk/ 前缀本机可读写、列举与删除，Worker 可读写。配置短期过期清理以处理异常退出。请先确认素材允许上传。
 
 
+## 照片级画面在 Colab 上计算
+
+照片级漫游的一层可以整层交给 Colab GPU。采样、贴图尺寸和步骤与本机相同，只是 Cycles 改用显卡。需要已登录的 colab 命令行工具，不需要授权 Google Drive。
+
+```sh
+npm run photo:cloud -- . f1 L4
+```
+
+三个参数依次是项目目录、`house.json` 里的分区名和显卡型号。省略型号时使用渲染设置里的 Colab GPU。
+
+1. 本机按最新设计建模，再用 `photo_trim.py` 做一份精简场景：保留这一层看得见的物件、建筑外壳、室外景物和全部光源，去掉其他楼层的家具和软装。
+2. 申请 GPU。所选型号没有空余时换成 T4。付费账号也不保证随时有显卡。
+3. 分块上传场景、分区设置和脚本，逐块重试，再整体校验。不上传 `project.json`、房间名称、备注和图纸。分区设置里有房间编号和范围。
+4. `cloud/photo_worker.py` 在云端逐步计算，每步记入 `progress.json`。
+5. 下载成品并校验，放在 `private/photo-cloud/<分区>/out`，耗时写在同一目录的 `report.json`，然后关闭会话。
+
+成品不会自动替换现有画面。看过之后调用 `photo-cloud.js` 的 `publishCloud(root, zone)` 换上，设计在此期间改过则会拒绝。
+
+会话在成功和失败时都会关闭。加 `--keep` 时，失败的会话留着，重新运行同一条命令会从出错的那一步继续；留着的会话一直计费，用完运行 `colab stop -s <名称>`。本机程序被强行结束时也要这样检查一次。
+
+
 Villa Canvas 在软件层面内置了 **5 种可自由切换的渲染算力后端**，统一复用同一份跨平台渲染脚本 [blender/render_scene.py](../blender/render_scene.py)，且所有密钥与路径均保存在仅本机可见的 `private/cloud-config.json`（权限 `0600`，已在 `.gitignore` 中排除，不会进入 Git）。
 
 | 后端 ID | 适用场景 | 特点 |
@@ -107,3 +128,31 @@ colab sessions
 7. 项目启用外立面且任务为全屋时，房间完成后会继续烘焙外立面：外墙、门窗套、屋顶、院墙、露台与栏杆，4096 px、256 采样，使用中性天光与场景太阳。光照图与定位模型写入 assets/ 并登记到 maps.json，独立模型、贴图和四张预览写入 facade/。3D 实景和均衡、高画质漫游在白天使用这份光照，夜晚、灰模与普通画质保持实时照明。按共面关系逐面匹配，匹配不到的面使用实时照明。改动房间轮廓、层高、洞口、隔墙或外立面参数后需要重新烘焙，移动家具不受影响。
 
 网页 POST /api/drive 与 MCP 的 rc_blender_and_render 提供 drive_status、drive_list、drive_save、drive_files、drive_add_image、drive_flow、drive_queue、drive_jobs 和 drive_status_job。上传或提交前先传 dryRun=true 查看内容，执行须传 confirmCloud=true 并关闭 dryRun。driveId 指定快照，job 指定任务。Google 授权只从本地网页发起。
+
+## 把成品发给客户看
+
+客户收到一个随机链接，在浏览器里只能参观照片级漫游，不能编辑，也看不到平面图、水电、备注和其他楼层。
+
+```
+npm run share:pack -- <项目目录> f3 --title=方案一 --days=14
+npm run share:preview -- <项目目录>
+npm run share:publish -- push <项目目录> <编号> wrangler:villa-shares
+npm run share:pack -- <项目目录> f3 --title=方案一 --update=<编号>
+npm run share:publish -- revoke <项目目录> <编号> wrangler:villa-shares
+```
+
+- `share:pack` 只打包画面已生成的楼层，结果在 `private/share/<编号>/`。它按白名单写入资料：房间名、门窗、材质颜色和家具占位尺寸。家具不单独提供模型文件，画面里的模型来源名称也会去掉。房间名客户看得到，打包前请先检查。
+- 默认只保留固定日照，画面与默认时刻相同，并把光照贴图、模型和贴图一起压缩。实测一层从 278 MB 降到 50 MB，与压缩前逐房间比较，平均差约为 1/255。贴图转换用 Blender 自带的图像库，没有 Blender 时沿用原图，体积会大一些。
+- 客户先等最大的室内房间，载入后就能进入，其余房间和室外在后台补齐。手机和内存小的电脑不取最细一层光照贴图。
+- 加 `--sun` 可让客户拖动时刻看日照。这时要带上各个太阳方向的反射光，不压缩也不分批，一层有数百 MB。
+- 改了设计后用 `--update=<编号>` 重新打包，再 `push` 一次：链接不变，没写 `--days` 就沿用原来的到期时间，上传完自动删除旧文件。更新需要本机留有这个编号的 `share.json`。
+- `share:preview` 在本机 4180 端口打开，使用与线上相同的访问检查。
+- 编号是 128 位随机数。到期、撤销和写错的链接显示同一句话。已经下载到客户浏览器里的画面无法收回。
+
+线上部分由一个私有 R2 桶和一个 Cloudflare Worker（`src/share/worker.js`）组成：
+
+1. 新建一个专用的桶，不要与网站共用，也不要开启公开访问。
+2. 用 `wrangler login` 登录。环境变量 `WRANGLER` 可指定程序位置。也可以新建只能读写这个桶的 R2 令牌，写进 rclone 的一个新远端，目的地改写成 `<远端>:<桶>`。
+3. 在 `src/share/` 运行 `wrangler deploy --domain <子域名>`，Cloudflare 会自动加上这个子域名的记录和证书。
+
+每次打开约 110 个请求。R2 的下载流量不收费，免费额度和单价以 Cloudflare 的价格页为准。

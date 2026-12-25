@@ -13,6 +13,10 @@
     "check": "node server.mjs --check",
     "check:public": "node scripts/check-public.mjs",
     "mcp": "node mcp/server.mjs",
+    "photo:cloud": "node src/render/photo-cloud.js",
+    "share:pack": "node src/share/pack.js",
+    "share:preview": "node src/share/preview.js",
+    "share:publish": "node src/share/publish.js",
     "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {

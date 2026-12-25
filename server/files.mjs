@@ -1,5 +1,7 @@
-import { lstat, mkdir } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { cp, lstat, mkdir } from 'node:fs/promises'
 import path from 'node:path'
+import { promisify } from 'node:util'
 
 const MB = 2 ** 20
 export const PROJECT_LIMIT = 4 * MB
@@ -46,4 +48,11 @@ export async function assetPath(projectFolder, name) {
   const target = path.join(folder, name)
   await requireFile(target, limit)
   return target
+}
+
+/** 复制文件或文件夹，磁盘支持时与原件共用空间。Node 自带的复制在 macOS 上总会多占一份。 */
+export async function cloneFiles(from, to) {
+  const flags = { darwin: ['-Rc'], linux: ['-R', '--reflink=auto'] }[process.platform]
+  if (flags) await promisify(execFile)('/bin/cp', [...flags, from, to])
+  else await cp(from, to, { recursive: true })
 }

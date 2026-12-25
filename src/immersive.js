@@ -88,7 +88,7 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
   let room=p.rooms.find(r=>r.id===id)||p.rooms[0],pos,yaw=0,pitch=-.06
   let tour=null,trip=null,carAt=stops.find(s=>s.level===saved.car)||stops[0],sound=false,closed=false,xr
   const modal=document.createElement('dialog')
-  modal.className='rc-tour'
+  modal.className=p.share?'rc-tour client':'rc-tour'
   modal.setAttribute('aria-label','沉浸体验')
   modal.innerHTML=`
     <div class="rt-screen"></div>
@@ -109,7 +109,7 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
   const abort=new AbortController()
   const on=(el,type,fn,cap=false)=>el.addEventListener(type,fn,{signal:abort.signal,capture:cap})
   const audio=soundscape()
-  const voice=narrator({clips:narrationClips(),player:new Audio()})
+  const voice=narrator({clips:p.share?null:narrationClips(),player:new Audio()})
   const camera=new T.PerspectiveCamera(70,1,.035,500),rig=new T.Group()
   rig.add(camera);scene.add(rig)
   const parent=canvas.parentNode
@@ -152,7 +152,7 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
     if(!room) {bank.dispose();world.dispose();rig.removeFromParent();throw Error('没有可用的安全落脚点，请检查房间与家具间距')}
   }
   for(const r of p.rooms) pick.add(new Option(formatLevel(roomLevel(r))+' · '+r.name,r.id))
-  for(const [key,label] of [['@south','南立面'],['@north','北立面']]) pick.add(new Option('观察 · '+label,key))
+  if(!p.share) for(const [key,label] of [['@south','南立面'],['@north','北立面']]) pick.add(new Option('观察 · '+label,key))
   document.body.append(modal)
   $('.rt-screen').append(canvas)
   modal.showModal()
@@ -434,7 +434,7 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
       btn(transit,s.open?'关闭电梯门':'呼叫电梯',callLift)
       if(s.open) for(const to of routes(s)) btn(transit,'乘梯至 '+formatLevel(to.level),()=>ride(s,to))
     }
-    btn(options,'体验样件',()=>{
+    if(!p.share) btn(options,'体验样件',()=>{
       show=!show;setShow()
       if(!nav.clear(pos,level())) pos=spawn(room)||pos
       save();controls()
@@ -815,8 +815,13 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
     if(live!==liveNote) {liveNote=live;if(live) message(live)}
     if(wanted&&!live&&photo.ready(room.id)) {
       photo.draw(camera,room.id,{scene,layer:effectLayer,movers,glows,...world.fittings(),light:{night,room:roomLight,sun:photoStudy(study)}})
+      modal.dataset.photo='on'
     }
-    else lighting.draw(rm,daylight,dusk,xr,study)
+    else {
+      // 客户版：这个房间还没到齐，由页面盖住并显示进度。
+      if(p.share&&wanted&&!live&&modal.dataset.photo==='on') modal.dataset.photo='wait'
+      lighting.draw(rm,daylight,dusk,xr,study)
+    }
     if(now-lastMap>80) {
       lastMap=now
       radar($('.rt-map canvas'),nav,level(),pos,yaw,rotate,stops)
@@ -836,12 +841,13 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
     photo=photoWalk({renderer,info,failed(err){
       if(closed) return
       console.error(err)
+      modal.dataset.photo='failed'
       message('这一区域的照片级画面载入失败，已使用实时画面')
     }})
     // The baked light is a sunset, so start in daylight without changing the saved setting.
-    if(night) {night=false;borrowedDay=true}
-    message('正在载入照片级画面…')
-    fetch('/api/photo').then(r=>r.ok?r.json():null).then(state=>{
+    if(night) {night=false;borrowedDay=true;controls()}
+    if(!p.share) message('正在载入照片级画面…')
+    if(!p.share) fetch('/api/photo').then(r=>r.ok?r.json():null).then(state=>{
       const old=state?.zones?.filter(z=>z.state==='stale').map(z=>z.label)
       if(!closed&&old?.length) message(old.join('、')+'的设计已改动，照片级画面还是旧的，可在「照片级」里更新')
     }).catch(()=>{})
