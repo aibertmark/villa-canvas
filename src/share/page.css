@@ -41,3 +41,8 @@ dialog.share-review[open]{display:grid;gap:14px}
 .share-review button.share-agree{background:#d1f2dc;color:#173833}
 .share-review button:disabled{opacity:.6;cursor:default}
 .share-review .share-row{display:flex;flex-wrap:wrap;justify-content:flex-start;gap:8px;margin:0}
+.share-notes{display:grid;gap:8px;max-height:30dvh;margin:0;padding:0 0 0 22px;overflow:auto}
+.share-notes li>span{display:block;white-space:pre-wrap;overflow-wrap:anywhere}
+.share-notes small{margin-right:10px;color:#bad0cc}
+.share-review .share-notes button{min-height:32px;padding:4px 12px;font-size:13px}
+.share-review .share-warn{padding:10px 14px;border-radius:10px;background:#f1d9a4;color:#3a2c0c;font-size:14px}

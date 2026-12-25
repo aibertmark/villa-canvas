@@ -1,7 +1,7 @@
 // 客户链接：把照片级楼层打成只读网页，上传后发给客户。改变线上内容的动作必须由调用方显式确认，且须先征得用户同意。
 import { readFile } from 'node:fs/promises'
 import { z } from 'zod'
-import { checkShare, planClean, planExtend, planPack, planPush, planRevoke, previewShare, setupShare, shareJob, shareStatus, startShare } from '../src/share/jobs.js'
+import { checkShare, planClean, planExtend, planPack, planPush, planRevoke, previewShare, setRevisions, setupShare, shareJob, shareStatus, startShare } from '../src/share/jobs.js'
 
 export function shareTools(store, { define }) {
   const root = () => { store.writable(); return store.root }
@@ -15,6 +15,7 @@ export function shareTools(store, { define }) {
       days: z.number().int().min(1).max(365).describe('有效天数，新链接默认 14。更新时省略则沿用原到期时间。extend 时为延长的天数').optional(),
       ids: z.array(z.string().regex(/^[\w-]{22}$/)).min(1).max(50).describe('clean 要清理的分享编号。dryRun 时可省略，列出全部可清理的').optional(),
       reviewDays: z.number().int().min(0).max(60).describe('验收期限，单位天，从客户同意约定时算起，0 表示不需要验收。省略时：客户项目默认 7，自己的项目默认 0，更新沿用原来的').optional(),
+      revisions: z.number().int().min(0).max(20).describe('客户最多可以提几次修改，用完后只能验收。一次可写多条，设计更新后不清零。省略时用客户档案里设的次数，默认 1').optional(),
       sun: z.boolean().describe('让客户拖动时刻看日照。不能压缩，一层有数百 MB，默认 false').optional(),
       id: z.string().regex(/^[\w-]{22}$/).describe('分享编号。pack 时填写表示更新这个链接').optional(),
       bucket: z.string().max(130).describe('私有存储桶，wrangler:<桶名> 或 <rclone 远端>:<桶名>').optional(),
@@ -28,11 +29,12 @@ export function shareTools(store, { define }) {
       status: { about: '查询可分享的楼层、已有链接及状态、当前任务进度和结果。', may: ['waitSeconds'], run: async ({ waitSeconds }) => { const r = root(); await shareJob(r, waitSeconds); return shareStatus(r) } },
       check: { about: '检查上传工具是否装好并登录。没登录时请用户自己登录，不要索要密钥。', run: () => checkShare(root()) },
       setup: { about: '保存上传目的地和客户域名，只写在本机。桶与 Worker 的搭建见 guide。', may: ['bucket', 'site'], run: args => setupShare(root(), args) },
-      pack: { about: '在本机打包，不上传。先 dryRun 查看客户能看到的房间名，请用户确认名称里没有隐私。', need: ['zones'], may: ['title', 'days', 'sun', 'id', 'reviewDays', 'dryRun'], run: async ({ dryRun, ...args }) => {
+      pack: { about: '在本机打包，不上传。先 dryRun 查看客户能看到的房间名，请用户确认名称里没有隐私。', need: ['zones'], may: ['title', 'days', 'sun', 'id', 'reviewDays', 'revisions', 'dryRun'], run: async ({ dryRun, ...args }) => {
         const plan = await planPack(root(), args)
         return dryRun ? { dryRun: true, ...plan } : { ...plan, job: await startShare(root(), 'pack', args) }
       } },
       preview: { about: '在本机打开分享包，画面和访问规则与线上相同。', need: ['id'], run: ({ id }) => previewShare(root(), id) },
+      set_revisions: { about: '上传前改某个分享包的修改次数，不用重新打包。已经上传的版本要重新 pack。', need: ['id', 'revisions'], run: ({ id, revisions }) => setRevisions(root(), { id, revisions }) },
       publish: { about: '上传并放行链接，更新时替换旧内容。没有密码，拿到链接的人都能看。须先征得用户同意并传 confirmOnline=true。', need: ['id'], may: ['confirmOnline', 'dryRun'], run: async ({ id, dryRun, ...args }) => {
         const plan = await planPush(root(), id)
         if (dryRun) return { dryRun: true, ...plan }

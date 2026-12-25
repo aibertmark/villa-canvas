@@ -31,6 +31,9 @@ async function call(body) {
   return data
 }
 
+/** 还能提几次修改。旧链接没有限制，返回 Infinity。 */
+const left = () => status.revisions ? Math.max(0, status.revisions.limit - status.revisions.used) : Infinity
+
 /** 一句话说明现在到了哪一步。 */
 function progress() {
   const { state, deadline, at, receipt } = status
@@ -66,10 +69,15 @@ export async function passGate(cover, before) {
   const line = el('p', '', 'share-status'), show = () => { line.textContent = progress() }
   watchers.add(show); show()
   before.before(line)
-  before.after(press('验收或提意见', () => openReview(), 'share-second'))
+  before.after(press(left() ? '验收或提意见' : '验收', () => openReview(), 'share-second'))
 }
 
 let sheet = null, form = '', draft = { name: '', text: '' }
+// 边走边记的意见先存在客户自己的浏览器里，一起提交时才发出去。换了新版就不再带上旧的。
+const MOST_NOTES = 30, shelf = () => 'notes:' + here.pathname + ':' + status.version
+let notes = null
+const noted = () => { if (notes) return notes; try { notes = JSON.parse(localStorage.getItem(shelf())) } catch { /* 无痕模式可能不让存 */ } return notes = Array.isArray(notes) ? notes : [] }
+const keep = () => { try { notes.length ? localStorage.setItem(shelf(), JSON.stringify(notes)) : localStorage.removeItem(shelf()) } catch { /* 只留在当前页面 */ } }
 // 填写时不能让按键传给漫游，否则打字会变成走动，按 Esc 会退出漫游。
 window.addEventListener('keydown', e => {
   if (!sheet?.open) return
@@ -89,7 +97,7 @@ export function openReview(where) {
   const send = async (body, thanks) => {
     if (busy) return
     busy = true; problem.textContent = ''; draw()
-    try { await call(body); note = thanks; form = ''; if (body.action === 'feedback') draft.text = '' } catch (e) { problem.textContent = e.message } finally { busy = false; draw() }
+    try { await call(body); note = thanks; form = ''; if (body.action === 'feedback') { draft.text = ''; notes = []; keep() } } catch (e) { problem.textContent = e.message } finally { busy = false; draw() }
   }
   const field = (label, input, key) => {
     const box = el('label', '', 'share-field')
@@ -105,11 +113,28 @@ export function openReview(where) {
     const choose = name => () => { form = name; note = ''; problem.textContent = ''; draw() }
     if (form === 'accept') parts.push(field('您的姓名', Object.assign(el('input'), { maxLength: 40, autocomplete: 'name' }), 'name'), el('p', '确认后，表示您认可这一版设计效果。', 'share-small'),
       submit('确认验收通过', () => send({ action: 'accept', name: draft.name }, '已记录，谢谢您的确认。')))
-    if (form === 'feedback') parts.push(field('修改意见', Object.assign(el('textarea'), { rows: 5, maxLength: 2000 }), 'text'), ...(spot ? [el('p', `会附上当前位置：${spot.roomName}`, 'share-small')] : []), field('您的姓名（可不填）', Object.assign(el('input'), { maxLength: 40, autocomplete: 'name' }), 'name'),
-      submit('提交意见', () => send({ action: 'feedback', text: draft.text, name: draft.name, ...spot }, '意见已提交，设计方会看到。')))
+    if (form === 'feedback') {
+      const list = noted(), add = () => {
+        if (!draft.text.trim()) return true
+        if (list.length >= MOST_NOTES) { problem.textContent = `一次最多写 ${MOST_NOTES} 条，请合并几条。`; return false }
+        list.push({ text: draft.text.trim(), ...spot }); draft.text = ''; keep()
+        return true
+      }
+      if (list.length) {
+        const all = el('ol', '', 'share-notes')
+        list.forEach((n, i) => { const line = el('li'); line.append(el('span', n.text), el('small', n.roomName || ''), press('删除', () => { list.splice(i, 1); keep(); draw() })); all.append(line) })
+        parts.push(all)
+      }
+      parts.push(field(list.length ? '再记一条' : '要修改的地方', Object.assign(el('textarea'), { rows: 4, maxLength: 2000 }), 'text'), ...(spot ? [el('p', `会附上当前位置：${spot.roomName}`, 'share-small')] : []),
+        Object.assign(press('先记下，继续看', () => { if (!draft.text.trim()) return void (problem.textContent = '请先写下要修改的地方。'); if (add()) sheet.close(); else draw() }), { disabled: busy }),
+        field('您的姓名（可不填）', Object.assign(el('input'), { maxLength: 40, autocomplete: 'name' }), 'name'),
+        ...(left() < Infinity ? [el('p', `全部提交算 1 次修改，您还有 ${left()} 次。${left() === 1 ? '提交后不能再提修改，请确认都写全了。' : ''}`, 'share-warn')] : []),
+        submit('全部提交', () => { problem.textContent = ''; if (!add()) return draw(); if (!list.length) return void (problem.textContent = '请写下修改意见。'); send({ action: 'feedback', notes: list, name: draft.name }, '意见已提交，设计方会看到。') }))
+    }
     const row = el('div', '', 'share-row')
     if (form !== 'accept' && status.state !== 'accepted') row.append(press('验收通过', choose('accept'), form ? '' : 'share-agree'))
-    if (form !== 'feedback') row.append(press(status.state === 'changes' || note ? '再提一条意见' : '提修改意见', choose('feedback')))
+    if (form !== 'feedback' && left()) row.append(press(noted().length ? `修改意见（已记 ${noted().length} 条）` : '提修改意见', choose('feedback')))
+    if (!form && !left() && status.state !== 'accepted') parts.push(el('p', status.revisions.limit ? `${status.revisions.limit} 次修改机会已用完。${status.state === 'changes' ? '请等设计方更新后再验收，满意的话也可以现在就通过。' : '看过后请选择验收通过，有问题请联系设计方。'}` : '这份设计不能在页面里提修改意见，请直接联系设计方。', 'share-small'))
     row.append(press(form ? '返回' : '关闭', () => form ? choose('')() : sheet.close()))
     parts.push(problem, row)
     sheet.replaceChildren(...parts)

@@ -15,6 +15,7 @@ export function clientTools(store, { define }) {
       id: idOf.describe('客户编号。create 时可省略，按日期自动编号').optional(),
       name: z.string().min(1).max(60).describe('客户名，只存在本机，不会出现在客户看到的页面里').optional(),
       note: z.string().max(500).describe('备注').optional(),
+      revisions: z.number().int().min(0).max(20).describe('这位客户最多可以提几次修改，新建时默认 1，0 表示不能提。只对之后打包的链接生效').optional(),
       stage: z.enum(Object.keys(STAGES)).describe('阶段：active 进行中，delivered 已交付，archived 已归档').optional()
     },
     actions: {
@@ -23,11 +24,11 @@ export function clientTools(store, { define }) {
         const brief = id => links.filter(l => l.client === id).map(l => ({ id: l.id, title: l.title, state: l.state, expires: l.expires, daysLeft: l.daysLeft, ...(l.review && { review: l.review.state }) }))
         return { clients: clients.map(c => ({ ...c, folder: 'private/clients/' + c.id, links: brief(c.id) })), own: { id: OWN, links: brief(OWN) }, reminders }
       } },
-      create: { about: '新建客户，得到一个只有一间空房的独立项目，不带任何已有设计。', need: ['name'], may: ['note', 'id'], run: async args => {
+      create: { about: '新建客户，得到一个只有一间空房的独立项目，不带任何已有设计。', need: ['name'], may: ['note', 'id', 'revisions'], run: async args => {
         const made = await createClient(root(), args)
         return { ...made, folder: 'private/clients/' + made.id, next: `之后的工具都带 client="${made.id}"。客户给的原件放进 资料，交付的成品放进 交付。` }
       } },
-      update: { about: '修改客户名、备注或阶段。归档只改标记，不删文件，链接照常有效。', need: ['id'], may: ['name', 'note', 'stage'], run: ({ id, ...patch }) => updateClient(root(), id, patch) }
+      update: { about: '修改客户名、备注、阶段或修改次数。改了修改次数，要重新 pack 并 publish 才对客户生效。归档只改标记，不删文件，链接照常有效。', need: ['id'], may: ['name', 'note', 'stage', 'revisions'], run: ({ id, ...patch }) => updateClient(root(), id, patch) }
     }
   })
 }

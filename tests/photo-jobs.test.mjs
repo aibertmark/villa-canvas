@@ -7,6 +7,8 @@ import { createViewer } from '../server.mjs'
 import { designKey, photoPanel, span } from '../src/photo-panel.js'
 import { changedOutline, photoStatus, startPhoto, stopPhoto, zoneSignature, zoneSteps } from '../src/render/photo-jobs.js'
 
+// 有 Python 环境时会真的开始烘焙，测试里去掉。
+delete process.env.PHOTO_PYTHON
 const example = JSON.parse(await readFile(new URL('../example/project.json', import.meta.url), 'utf8'))
 const [first, second] = example.rooms
 const zone = { label: '一层', level: 1, size: [4096, 4096, 2048], rooms: { [first.id]: [] } }
@@ -64,7 +66,7 @@ async function project(t, set) {
 test('没有配置时说明原因并拒绝启动，过期与最新状态按签名判断', async t => {
   const empty = await project(t, false)
   assert.equal((await photoStatus(empty.root)).ready, false)
-  await assert.rejects(startPhoto(empty.root), /还没有照片级配置/)
+  await assert.rejects(startPhoto(empty.root), /缺少照片级所需的 Python/)
   const { root, write } = await project(t, true)
   assert.equal((await photoStatus(root)).zones[0].state, 'missing')
   await write('photo-walk/manifest.json', { version: 2, sets: [{ id: 'g', sign: zoneSignature(example, zone), rooms: {} }] })

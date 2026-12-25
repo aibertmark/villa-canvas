@@ -8,7 +8,7 @@ import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { createViewer } from '../server.mjs'
 import { builtInEffects, mover, movers } from '../src/appliances.js'
-import { movingParts, photoStudy, roomBalance, sunVector, sunWeights } from '../src/photo-walk.js'
+import { movingParts, photoStudy, roomBalance, stillness, subpixel, sunVector, sunWeights } from '../src/photo-walk.js'
 
 const slots = 40, bodies = 8
 const uniformSet = () => ({
@@ -131,4 +131,19 @@ test('照片级画面按日照条的太阳取光，关闭日照时用定稿阳�
   const low = photoStudy({ direction: { x: .9, y: -.2, z: .1 }, altitude: -8 })
   assert.ok(low.at.y > 0 && Math.abs(low.at.length() - 1) < 1e-9)
   assert.deepEqual(low.beam, [0, 0, 0])
+})
+
+test('停住后的画面逐帧错开不到一个像素，一动就从头开始', () => {
+  const spots = Array.from({ length: 48 }, (_, n) => subpixel(n))
+  assert.deepEqual(spots[0], [0, 0])
+  assert.ok(spots.every(([x, y]) => Math.abs(x) <= .5 && Math.abs(y) <= .5))
+  assert.equal(new Set(spots.map(String)).size, 48)
+  for (const axis of [0, 1]) assert.ok(Math.abs(spots.reduce((sum, p) => sum + p[axis], 0) / 48) < .03)
+  const still = stillness()
+  assert.deepEqual([still.next([1, 2]), still.next([1, 2]), still.next([1, 2 + 1e-7])], [0, 1, 2])
+  assert.equal(still.next([1, 2.01]), 0)
+  assert.equal(still.next([1, 2.01]), 1)
+  assert.equal(still.next([1, 2.01, 5]), 0)
+  still.reset()
+  assert.equal(still.next([1, 2.01, 5]), 0)
 })

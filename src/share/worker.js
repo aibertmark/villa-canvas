@@ -1,7 +1,7 @@
 // Cloudflare Worker：客户链接的唯一入口。R2 桶不公开，只有这里能读。
 // 每个分享是一个文件夹 shares/<编号>/，share.json 写着到期时间和允许访问的文件。
 // 带验收的链接要先同意约定，才能取设计资料和画面。每次同意、验收和提意见各存一个文件，在 reviews/<编号>/<版本>/，只增不改。
-import { REVIEW_API, eventName, readName, verdict } from './review.js'
+import { MOST_NOTES, REVIEW_API, eventName, readName, verdict } from './review.js'
 
 const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', json: 'application/json; charset=utf-8',
   glb: 'model/gltf-binary', bin: 'application/octet-stream' }
@@ -15,7 +15,7 @@ const reply = (status, data, extra) => new Response(JSON.stringify(data), { stat
 const hex = bytes => [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2, '0')).join('')
 const sha256 = async text => hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))
 const LOCKED = /^(?:[0-9a-f]{8}\/)?(?:project\.json|photo\/.+)$/
-const MOST = 1000, BODY = 8192
+const MOST = 1000, BODY = 200000
 const short = (value, limit) => typeof value === 'string' || typeof value === 'number' ? String(value).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim().slice(0, limit) : ''
 
 /** 浏览器带来的同意凭据。只认这个版本里真实存在的那一条同意记录。 */
@@ -28,7 +28,10 @@ const eventsIn = async (env, folder) => (await env.SHARES.list({ prefix: folder,
 
 async function review(request, env, id, share, url) {
   const plan = share.review, folder = `reviews/${id}/${plan.version}/`, mine = await agreed(request, env, folder)
-  const about = { version: plan.version, title: plan.title, days: plan.days, terms: plan.terms }
+  // 修改次数按整条链接算，设计更新后不清零。旧链接没有这个设置，不限次数。
+  const limit = Number.isInteger(plan.revisions) ? plan.revisions : null, asked = async () => limit === null ? 0
+    : (await env.SHARES.list({ prefix: `reviews/${id}/`, limit: MOST })).objects.filter(o => readName(o.key.split('/').pop().slice(0, -5))?.type === 'feedback').length
+  const used = await asked(), about = { version: plan.version, title: plan.title, days: plan.days, terms: plan.terms, ...(limit !== null && { revisions: { limit, used } }) }
   const now = Date.now()
   const status = (events, extra) => {
     const { state, deadline, at } = verdict(plan, events, now, Date.parse(share.expires)), done = state === 'accepted' && events.find(e => e.type === 'accept')
@@ -51,20 +54,22 @@ async function review(request, env, id, share, url) {
   if (action === 'agree' && mine || action === 'accept' && events.some(e => e.type === 'accept')) return reply(200, status(events))
   if (events.length >= MOST - 1) return reply(429, { error: '操作次数过多，请联系设计方。' })
 
-  const name = short(input.name, 40), words = short(input.text, 2000), v = input.view
+  const name = short(input.name, 40), spot = n => ({ text: short(n?.text, 2000), room: short(n?.room, 64), roomName: short(n?.roomName, 40), ...(Array.isArray(n?.view) && n.view.length === 4 && n.view.every(Number.isFinite) && { view: n.view }) })
+  const notes = (Array.isArray(input.notes) ? input.notes.slice(0, MOST_NOTES) : [input]).map(spot).filter(n => n.text)
   if (action === 'accept' && !name) return reply(400, { error: '请填写姓名。' })
-  if (action === 'feedback' && !words) return reply(400, { error: '请写下修改意见。' })
+  if (action === 'feedback' && limit !== null && used >= limit) return reply(409, { error: limit ? `${limit} 次修改机会已经用完，不能再提修改。如有问题请联系设计方。` : '这份设计不能在页面里提修改意见，请直接联系设计方。' })
+  if (action === 'feedback' && !notes.length) return reply(400, { error: '请写下修改意见。' })
   const random = hex(crypto.getRandomValues(new Uint8Array(16))), key = eventName(now, action, random), ua = short(request.headers.get('User-Agent') || '', 400)
   const device = Object.fromEntries(['platform', 'languages', 'timezone', 'screen', 'ratio', 'touch', 'cores', 'gpu'].map(k => [k, short(input.device?.[k], 120)]))
   const { country, region, city, asOrganization } = request.cf || {}
   const event = { type: action, time: new Date(now).toISOString(), share: id, design: plan.version, digest: plan.digest, visitor: (await sha256(mine || key)).slice(0, 16),
     ip: request.headers.get('CF-Connecting-IP') || '', place: [country, region, city].filter(Boolean).join(' '), network: asOrganization || '', ua, device, fingerprint: (await sha256(ua + JSON.stringify(device))).slice(0, 32),
     // 同意时把看到的约定原文一起存下。
-    ...(action === 'agree' ? { days: plan.days, terms: plan.terms } : { name }),
-    ...(action === 'feedback' && { text: words, room: short(input.room, 64), roomName: short(input.roomName, 40), ...(Array.isArray(v) && v.length === 4 && v.every(Number.isFinite) && { view: v }) }) }
+    ...(action === 'agree' ? { days: plan.days, terms: plan.terms, ...(limit !== null && { revisions: limit }) } : { name }),
+    ...(action === 'feedback' && { notes, ...(limit !== null && { round: used + 1, revisions: limit }) }) }
   await env.SHARES.put(`${folder}${key}.json`, JSON.stringify(event))
   const age = Math.max(60, Math.min(34e6, Math.ceil((Date.parse(share.expires) - now) / 1000)))
-  return reply(200, status([...events, readName(key)], { sent: true }), action === 'agree' && { 'Set-Cookie': `review=${key}; Path=/s/${id}/; Max-Age=${age}; HttpOnly; SameSite=Strict${url.protocol === 'https:' ? '; Secure' : ''}` })
+  return reply(200, status([...events, readName(key)], { sent: true, ...(limit !== null && action === 'feedback' && { revisions: { limit, used: used + 1 } }) }), action === 'agree' && { 'Set-Cookie': `review=${key}; Path=/s/${id}/; Max-Age=${age}; HttpOnly; SameSite=Strict${url.protocol === 'https:' ? '; Secure' : ''}` })
 }
 
 /** 设计方取回全部记录。凭打包时生成的钥匙，桶里只存它的摘要。到期和撤销后仍可取。 */

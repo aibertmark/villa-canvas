@@ -6,6 +6,7 @@ import path from 'node:path'
 import { requireFile, requireFolder } from '../server/files.mjs'
 import { readJson, writeJson } from './render/background.js'
 import { validateProject } from './validate.js'
+import { REVISIONS, revisionsOf } from './share/review.js'
 
 export const OWN = 'own'
 export const STAGES = { active: '进行中', delivered: '已交付', archived: '已归档' }
@@ -23,9 +24,9 @@ async function read(root, id) {
   const folder = path.join(home(root), id)
   await requireFolder(folder)
   await requireFile(path.join(folder, 'client.json'), 65536)
-  const { name, note = '', stage, created } = JSON.parse(await readFile(path.join(folder, 'client.json'), 'utf8'))
+  const { name, note = '', stage, created, revisions } = JSON.parse(await readFile(path.join(folder, 'client.json'), 'utf8'))
   if (typeof name !== 'string' || !name) throw Error('缺少客户名')
-  return { id, name, note, stage: Object.hasOwn(STAGES, stage) ? stage : 'active', created }
+  return { id, name, note, stage: Object.hasOwn(STAGES, stage) ? stage : 'active', created, revisions: revisions ?? REVISIONS }
 }
 
 /** 全部客户，新建的在前。资料读不出来的也列出，不悄悄漏掉。 */
@@ -67,8 +68,9 @@ const blank = title => ({
   routes: []
 })
 
-export async function createClient(root, { name, note, id }) {
+export async function createClient(root, { name, note, id, revisions = REVISIONS }) {
   name = nameOf(name)
+  revisionsOf(revisions)
   note = words(note, 500, '备注')
   if (id !== undefined && (!clientId.test(id) || id === OWN)) throw fail('编号只能用小写字母、数字和连字符，最多 32 个，不能用 own。')
   const all = home(root), now = new Date().toISOString(), temp = path.join(all, '.new-' + randomUUID())
@@ -78,7 +80,7 @@ export async function createClient(root, { name, note, id }) {
   try {
     for (const folder of ['private/assets', '资料', '交付']) await mkdir(path.join(temp, folder), { recursive: true })
     await writeFile(path.join(temp, 'private', 'project.json'), JSON.stringify(project, null, 2) + '\n')
-    await writeJson(path.join(temp, 'client.json'), { version: 1, name, note, stage: 'active', created: now })
+    await writeJson(path.join(temp, 'client.json'), { version: 1, name, note, stage: 'active', created: now, revisions })
     const day = new Date().toLocaleDateString('sv').replaceAll('-', '')
     // 改名到已有的文件夹会失败，因此同时新建也不会互相覆盖。
     for (let n = 1; ; n++) {
@@ -91,13 +93,13 @@ export async function createClient(root, { name, note, id }) {
   } finally { await rm(temp, { recursive: true, force: true }) }
 }
 
-export async function updateClient(root, id, { name, note, stage }) {
+export async function updateClient(root, id, { name, note, stage, revisions }) {
   if (id === OWN) throw fail('自己的项目没有客户资料。')
   const file = path.join(await clientRoot(root, id), 'client.json')
   if (stage !== undefined && !Object.hasOwn(STAGES, stage)) throw fail('阶段只能是 ' + Object.keys(STAGES).join('、') + '。')
   const old = await readJson(file, {}).catch(() => ({}))
   await writeJson(file, { version: 1, created: new Date().toISOString(), stage: 'active', ...old,
-    name: name === undefined ? old.name || id : nameOf(name), ...(note !== undefined && { note: words(note, 500, '备注') }), ...(stage && { stage }) })
+    name: name === undefined ? old.name || id : nameOf(name), ...(note !== undefined && { note: words(note, 500, '备注') }), ...(stage && { stage }), ...(revisions !== undefined && { revisions: revisionsOf(revisions) }) })
   return read(root, id)
 }
 

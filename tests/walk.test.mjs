@@ -27,6 +27,49 @@ test('镜像门共享开合状态，手动行走和导览均受门阻挡',()=>{
   assert.equal(nav.clear([4,2],1),true)
 })
 
+test('朝门走去能找到要开的门，外门、背对、隔墙后和太远的门不算',()=>{
+  const p=suite()
+  p.rooms[0].openings.push({id:'out',wall:3,kind:'door',offset:1.5,width:1,height:2.1})
+  const nav=navigation(p),entry=nav.doors.find(v=>v.o.id==='entry')
+  assert.equal(nav.doorAhead([3.2,2],1,[1,0]),entry)
+  assert.equal(nav.doorAhead([4.8,2.3],1,[-1,0]),entry)
+  assert.equal(nav.doorAhead([3.2,2],1,[-1,0]),null)
+  assert.equal(nav.doorAhead([2,2],1,[1,0]),null)
+  assert.equal(nav.doorAhead([3.2,.6],1,[1,0]),null)
+  assert.equal(nav.doorAhead([.8,2],1,[-1,0]),null)
+  p.walls=[{a:[3.6,0],b:[3.6,4]}]
+  assert.equal(navigation(p).doorAhead([3.2,2],1,[1,0]),null)
+})
+
+test('门打开后不挡人，偏离门中线直走也能顺着门框进去，墙仍然走不穿',()=>{
+  const walk=(nav,q,ux,uz,n=60)=>{for(let i=0;i<n;i++) q=nav.glide(q,1,ux*.05,uz*.05);return q}
+  for(const off of [-.5,-.35,0,.35,.5]) {
+    const nav=navigation(suite())
+    assert.ok(walk(nav,[3,2+off],1,0)[0]<4)
+    nav.doors[0].giveWay=true
+    // 门扇转到一半时也不会把人夹住。
+    nav.doors[0].progress=.5
+    assert.equal(nav.inRoom(walk(nav,[3,2+off],1,0),1).id,'b')
+    assert.equal(nav.inRoom(walk(nav,[5,2+off],-1,0),1).id,'a')
+  }
+  const nav=navigation(suite())
+  nav.doors[0].giveWay=true
+  assert.ok(walk(nav,[3,.8],1,0)[0]<4)
+  assert.ok(walk(nav,[2,2],-1,0)[0]>.1)
+  assert.deepEqual(nav.glide([2,2],1,0,0),[2,2])
+})
+
+test('两件家具之间约 33 厘米能侧身过，20 厘米过不去',()=>{
+  for(const [gap,through] of [[.33,true],[.2,false]]) {
+    const p=suite(),size=[2-gap/2,1,.5]
+    p.items=[0,1].map(k=>({room:'a',position:[k?4-size[0]/2:size[0]/2,0,2],size,rotation:[0,0,0]}))
+    let q=[2,1]
+    const nav=navigation(p)
+    for(let i=0;i<40;i++) q=nav.glide(q,1,0,.05)
+    assert.equal(q[1]>2.5,through)
+  }
+})
+
 test('旋转家具、楼板洞口、独立隔墙和外墙均不可穿越',()=>{
   const p=suite()
   p.rooms[0].voids=[{x:1,z:1,width:.5,depth:.5}]

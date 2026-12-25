@@ -115,7 +115,9 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
   // 客户提意见时，页面用它取得所在房间和视角。
   modal.where=()=>pos&&{room:room.id,name:room.name,view:[pos[0],pos[1],yaw,pitch].map(v=>+v.toFixed(2))}
   const parent=canvas.parentNode
-  const keys=new Set(),sticks=[[0,0],[0,0]]
+  const keys=new Set(),sticks=[[0,0],[0,0]],pace=[0,0]
+  // 刚走完楼梯时先松开方向，再走近才会接着上下楼。
+  let climb=true
   let noticeUntil=0,near,prev=performance.now(),stepTravel=0,lastMap=0
   const message=text=>{ $('.rt-note').textContent=text;noticeUntil=performance.now()+3000 }
   function save() {
@@ -577,7 +579,7 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
       add(stairPath(core,f,up)[0],up?'步行上楼':'步行下楼',()=>stairs(f,up))
     }
     near=hit;hint.hidden=!hit||!panel.hidden||!!trip||!!tour
-    if(hit) hint.textContent='E　'+hit.label
+    if(hit) hint.textContent=(touch()?'':'E　')+hit.label
   }
   const ray=new T.Raycaster()
   function use(x,y) {
@@ -601,42 +603,78 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
     yaw-=dx;pitch=clamp(pitch-dy,-1.32,1.32)
   }
   const surface=$('.rt-screen')
+  // 手指在左下区域按下，移动圈就到手指处；环视圈在圈内按下。圈外拖动画面为环视。
+  const pads=[...modal.querySelectorAll('.rt-pad')],holds=[null,null],reach=46
+  const touch=()=>pads[0].getBoundingClientRect().width>0
+  function padAt(e) {
+    const inside=pads.map(el=>{
+      const b=el.getBoundingClientRect()
+      return b.width>0&&e.clientX>b.left-12&&e.clientX<b.right+12&&e.clientY>b.top-12&&e.clientY<b.bottom+12
+    })
+    if(inside[1]) return 1
+    const near=e.pointerType!=='mouse'&&e.clientX<innerWidth*.46&&e.clientY>innerHeight*.45
+    return inside[0]||near&&touch()?0:-1
+  }
+  function steer(i,e) {
+    const h=holds[i]
+    let x=e.clientX-h.at[0],y=e.clientY-h.at[1],d=Math.hypot(x,y)
+    h.far=Math.max(h.far,d)
+    // 手指拖得很远时圈跟着走，回推立即反向。
+    if(d>reach*1.5) {
+      const over=1-reach*1.5/d
+      h.at=[h.at[0]+x*over,h.at[1]+y*over]
+      x-=x*over;y-=y*over;d=reach*1.5
+    }
+    const k=1/Math.max(reach,d)
+    sticks[i]=d<5?[0,0]:[x*k,y*k]
+    pads[i].style.translate=(h.at[0]-h.rest[0])+'px '+(h.at[1]-h.rest[1])+'px'
+    pads[i].firstChild.style.transform='translate('+x*k*32+'px,'+y*k*32+'px)'
+  }
+  function release(i) {
+    holds[i]=null;sticks[i]=[0,0]
+    pads[i].classList.remove('on')
+    pads[i].style.translate=pads[i].firstChild.style.transform=''
+  }
   let drag
   on(surface,'pointerdown',e=>{
     e.stopPropagation()
     if(document.pointerLockElement) return
     surface.setPointerCapture(e.pointerId)
-    drag=[e.clientX,e.clientY,0]
+    const i=padAt(e)
+    if(i>=0&&!holds[i]) {
+      const b=pads[i].getBoundingClientRect()
+      holds[i]={id:e.pointerId,at:[e.clientX,e.clientY],rest:[b.left+b.width/2,b.top+b.height/2],far:0,time:performance.now()}
+      pads[i].classList.add('on')
+      steer(i,e)
+    } else if(!drag) drag={id:e.pointerId,x:e.clientX,y:e.clientY,far:0}
   },true)
   on(surface,'pointermove',e=>{
     e.stopPropagation()
-    if(!drag||document.pointerLockElement) return
-    const dx=e.clientX-drag[0],dy=e.clientY-drag[1]
-    drag=[e.clientX,e.clientY,drag[2]+Math.abs(dx)+Math.abs(dy)]
+    if(document.pointerLockElement) return
+    const i=holds.findIndex(h=>h?.id===e.pointerId)
+    if(i>=0) return steer(i,e)
+    if(drag?.id!==e.pointerId) return
+    const dx=e.clientX-drag.x,dy=e.clientY-drag.y
+    Object.assign(drag,{x:e.clientX,y:e.clientY,far:drag.far+Math.abs(dx)+Math.abs(dy)})
     look(dx*.004,dy*.004)
   },true)
+  function lift(e,tap) {
+    const i=holds.findIndex(h=>h?.id===e.pointerId),h=holds[i]
+    const still=h?h.far<9&&performance.now()-h.time<350:drag?.id===e.pointerId&&drag.far<7
+    if(h) release(i)
+    else if(drag?.id===e.pointerId) drag=null
+    if(tap&&still) use(e.clientX/innerWidth*2-1,1-e.clientY/innerHeight*2)
+  }
   on(surface,'pointerup',e=>{
     e.stopPropagation()
     if(document.pointerLockElement) use(0,0)
-    else if(drag&&drag[2]<7) use(e.clientX/innerWidth*2-1,1-e.clientY/innerHeight*2)
-    drag=null
+    else lift(e,true)
   },true)
+  on(surface,'lostpointercapture',e=>lift(e,false),true)
+  on(surface,'pointercancel',e=>lift(e,false),true)
   on(surface,'click',e=>e.stopPropagation(),true)
   on(surface,'wheel',e=>{e.preventDefault();e.stopPropagation()},true)
   on(document,'mousemove',e=>{if(document.pointerLockElement===surface) look(e.movementX*.002,e.movementY*.002)})
-  modal.querySelectorAll('.rt-pad').forEach((el,i)=>{
-    function pad(e) {
-      if(!el.hasPointerCapture(e.pointerId)) return
-      const box=el.getBoundingClientRect()
-      const x=e.clientX-box.left-box.width/2,z=e.clientY-box.top-box.height/2
-      const d=Math.max(32,Math.hypot(x,z))
-      sticks[i]=[x/d,z/d]
-      el.firstChild.style.transform='translate('+x/d*30+'px,'+z/d*30+'px)'
-    }
-    on(el,'pointerdown',e=>{el.setPointerCapture(e.pointerId);pad(e)})
-    on(el,'pointermove',pad)
-    on(el,'lostpointercapture',()=>{sticks[i]=[0,0];el.firstChild.style.transform=''})
-  })
   on(window,'keydown',e=>{
     e.stopImmediatePropagation()
     if(e.key==='Escape') {
@@ -654,7 +692,7 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
     keys.add(e.code)
   },true)
   on(window,'keyup',e=>keys.delete(e.code),true)
-  on(window,'blur',()=>{keys.clear();sticks[0]=sticks[1]=[0,0]})
+  on(window,'blur',()=>{keys.clear();release(0);release(1)})
   on(modal,'cancel',e=>{e.preventDefault();close()})
   hint.onclick=()=>near?.fn()
   $('.rt-map').onclick=()=>{rotate=!rotate}
@@ -744,13 +782,38 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
     look((turn+down('ArrowRight')-down('ArrowLeft'))*dt*1.9,(tilt+down('ArrowDown')-down('ArrowUp'))*dt*1.45)
     dx+=down('KeyD')-down('KeyA')
     dz+=down('KeyS')-down('KeyW')
-    if(!dx&&!dz) return
-    stopTour()
-    const speed=dt*1.52/Math.max(1,Math.hypot(dx,dz)),c=Math.cos(direction),s=Math.sin(direction)
-    const next=nav.move(pos,level(),(dx*c+dz*s)*speed,(dz*c-dx*s)*speed)
+    const push=Math.hypot(dx,dz),c=Math.cos(direction),s=Math.sin(direction)
+    // 移动圈推到底走得快一些，起步和停下都有过渡。
+    const rate=1.52*(1+.5*clamp((Math.hypot(...sticks[0])-.9)/.1,0,1))/Math.max(1,push),ease=Math.min(1,dt*12)
+    pace[0]+=((dx*c+dz*s)*rate-pace[0])*ease
+    pace[1]+=((dz*c-dx*s)*rate-pace[1])*ease
+    if(!push) {
+      climb=true
+      if(Math.hypot(...pace)<.05) {pace.fill(0);return}
+    } else {
+      stopTour()
+      const way=[(dx*c+dz*s)/push,(dz*c-dx*s)/push]
+      if(climb&&push>.5&&takeStairs(way)) return
+      const v=nav.doorAhead(pos,level(),way)
+      if(v&&!doors[v.id]) {doors[v.id]=true;audio.tone(165,.35);controls()}
+    }
+    for(const v of nav.doors) v.giveWay=!!doors[v.id]
+    const next=nav.glide(pos,level(),pace[0]*dt,pace[1]*dt)
     stepTravel+=distance(pos,next)
     if(stepTravel>.66) {audio.tone(115,.13);stepTravel=0}
     pos=next
+  }
+  /** 朝楼梯起步方向走到楼梯口时直接上下楼。 */
+  function takeStairs(way) {
+    for(const f of core?.flights||[]) if(f.from===level()||f.to===level()) {
+      const up=f.from===level(),[a,b]=stairPath(core,f,up),d=distance(a,b)
+      if(distance(pos,a)>.6||((b[0]-a[0])*way[0]+(b[1]-a[1])*way[1])/d<.7) continue
+      const end=core.floors.find(v=>v.level===(up?f.to:f.from))
+      if(!p.rooms.some(r=>r.id===end?.room)) continue
+      stairs(f,up)
+      if(trip) {pace.fill(0);climb=false;return true}
+    }
+    return false
   }
   function frame(now) {
     if(closed) return
@@ -887,6 +950,7 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
   }
   change(room);faceRoom();resize()
   if(requested!==room && !xr) observe(requested.id,requested)
+  if(touch()&&!observation) {message('左下圈行走，推到底走得快；右下圈或滑动画面环视');noticeUntil+=5000}
   renderer.setAnimationLoop(frame)
   if(p.experience?.autoTour) actions.auto()
   return close

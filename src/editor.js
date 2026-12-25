@@ -1,4 +1,5 @@
 import { button, el } from './dom.js'
+import { addDxfRooms } from './dxf.js'
 import {hingeAtEnd, opensOut} from './geometry.js'
 import {
   EPS, contourBounds, isSimplePolygon, pointInPolygon, polygonsOverlap, roomArea,
@@ -632,29 +633,11 @@ export function createEditor({ getProject, getRoom, setRoom, getLevel = () => 1,
   function importDxfRooms(replaceAll) {
     if (!pendingDxf?.rooms?.length) return
     const project = getProject()
-    project.version = 2
     if (replaceAll && project.rooms.length && !confirm('替换户型会移除原房间、家具和线路，继续？')) return
-    const targetRooms = replaceAll ? [] : [...project.rooms]
-    let added = 0
-    for (const candidate of pendingDxf.rooms) {
-      if (targetRooms.some(r => polygonsOverlap(candidate.contour, roomContour(r), EPS))) continue
-      targetRooms.push({
-        id: nextId('dxf', targetRooms),
-        name: candidate.name,
-        kind: 'empty',
-        height: 2.8,
-        contour: candidate.contour,
-        finishes: defaultFinishes(project.materials),
-        openings: []
-      })
-      added++
-    }
+    const added = addDxfRooms(project, pendingDxf.rooms, { replace: replaceAll }).length
     if (!added) return notify('没有可导入的新房间（均与现有空间重叠）。')
-    project.rooms = targetRooms
-    if (replaceAll && project.items) project.items = []
-    if (replaceAll) {project.routes = []; delete project.links}
     dirty = true
-    setRoom(targetRooms[0]?.id || null)
+    setRoom(project.rooms[0]?.id || null)
     notify(`已从 DXF 导入 ${added} 个房间，请复核水电点位。`)
     onMutate({ rebuildScene: true })
   }

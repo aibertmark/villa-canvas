@@ -14,8 +14,8 @@ description: 用本机 Blender Cycles 为 Villa Canvas 项目制作照片级画�
 | 设计改了，画面旧了 | `photo_status` 看哪些楼层过期，再 `photo_update` | 每层 25–55 分钟 |
 | 只改某个贴图或颜色 | 在 `house.json` 的 `recolor` 加规则，再更新 | 几分钟，只重做导出和打包 |
 | 只改曝光、灯光基准 | 改 `house.json` 对应键，再更新 | 见“什么会触发重算” |
-| 房间轮廓、标高或层高改了 | 先改 `house.json` 的分区，再重做 `reference.json` | 需要人工核对 |
-| 全新的户型 | 按“新户型”一节从头做 | 以天计，主要花在材质和灯光 |
+| 房间轮廓、标高或层高改了 | 自动配置直接更新；手工配置先改 `house.json` 的分区，再重做 `reference.json` | 手工的需要核对 |
+| 全新的户型 | 按“新户型”一节，配置自动生成 | 与更新一层相同。手工做到样板间程度以天计 |
 | 只要一张图 | 按“单张效果图” | 几分钟到几十分钟 |
 
 `photo_status`、`photo_update`、`photo_stop`、`photo_guide` 都是 `rc_blender_and_render` 的 action。`photo_update` 先传 `dryRun: true`，把楼层和时间告诉用户再开始。它在后台独立运行，关掉页面或重启服务都不影响，网页的「照片级」面板显示同一份进度。
@@ -32,8 +32,10 @@ description: 用本机 Blender Cycles 为 Villa Canvas 项目制作照片级画�
 | `blender/photo_*.py` | 各个步骤，工作目录都是 `private/photo-studio` |
 | `src/photo-walk.js` | 浏览器端：光照合成、反射、调色、活动部件、剖切俯视 |
 | `src/photo-panel.js` | 「照片级」面板，决定 3D 实景能否使用照片级画面 |
-| `private/photo-studio/house.json` | 分区、探针、曝光、灯光基准、改色规则 |
-| `private/photo-studio/decor.py` | 这栋房子的材质、灯光、软装和植物 |
+| `src/render/photo-setup.js`、`blender/photo_decor.py` | 新户型自动生成的分区配置，和通用的材质、灯光、窗景 |
+| `private/photo-studio/options.json` | 自动配置的少量调整：曝光、楼高、太阳方向 |
+| `private/photo-studio/house.json` | 分区、探针、曝光、灯光基准、改色规则。带 `auto` 的是自动生成的，不要手改 |
+| `private/photo-studio/decor.py` | 手工做的材质、灯光、软装和植物。没有时用通用的 |
 | `private/photo-studio/reference.json` | 定稿时每件家具的素材、尺寸、位置，以及房间外壳 |
 | `private/photo-walk/` | 网页读取的成品和 `manifest.json` |
 
@@ -61,7 +63,7 @@ description: 用本机 Blender Cycles 为 Villa Canvas 项目制作照片级画�
 
 - 设计或 `decor.py` 变了：从头做。
 - 某个 `photo_*.py` 变了：从用到它的那一步开始。
-- `recolor` 变了：从导出开始。`light` 变了：只打包。
+- `recolor` 变了：从导出开始。`light` 或 `options.json` 的 `ev` 变了：只打包。
 - `house.json` 分区里的其他键（曝光、镜面、探针也算在内）变了：这一层从 prep 开始。
 - 灯光开关、亮度、色温、昼夜、窗帘、名称和备注不影响，它们在浏览器里实时计算。
 
@@ -85,7 +87,7 @@ GPU 由 `photo_gpu.py` 在每个脚本之前切换。不要为了支持 GPU 去�
 6. **曝光像相机。** 每个房间单独定曝光。暗房间让它暗，窗外允许略微过曝。
 7. **调色。** AgX 加 Medium High Contrast，很轻的辉光、暗角和颗粒。浏览器和单张图用同一套，否则两边对不上。
 
-浏览器端的天光和反弹光是两张贴图：天光保持完整清晰度，反弹光随太阳方向重混。合成是 `(天光 + 按太阳方向混合的反弹光) × 白天系数 + 灯光 × 调光倍数`，再加上实时计算的直射阳光，按房间计算。太阳移动时只重混一次贴图、重画一次阴影图，平时没有额外开销。夜晚把天光降到微弱的冷色月光。
+浏览器端的天光和反弹光是两张贴图：天光保持完整清晰度，反弹光随太阳方向重混。合成是 `(天光 + 按太阳方向混合的反弹光) × 白天系数 + 灯光 × 调光倍数`，再加上实时计算的直射阳光，按房间计算。太阳移动时只重混一次贴图、重画一次阴影图。物件脚下的细阴影、锐化和停下后的多帧叠加也在浏览器端，改它们不用重新烘焙，也不要在烘焙里再加一遍。夜晚把天光降到微弱的冷色月光。
 
 关闭日照时太阳停在 `sun` 指定的定稿方向，画面与定稿一致。打开日照时，方向、颜色和强弱由 `src/sunlight.js` 的 `photoSun` 按太阳高度给出，窗外远景只跟着变亮度和颜色。反射探针同样按两份混合。灯光倍数以 `house.json` 里的 `light` 为基准，它必须等于烘焙时的灯光设置。
 
@@ -173,11 +175,29 @@ GPU 由 `photo_gpu.py` 在每个脚本之前切换。不要为了支持 GPU 去�
 
 ## 新户型
 
-1. `npm run check` 通过，家具和门窗已定。轮廓以后再改要重做分区。
-2. 选一个采光最好的房间，写 `decor.py`，用低采样出静帧反复调材质和光，请用户确认样片。这一步决定最终效果，不要跳过。
-3. 写 `house.json`，先只写这一层。`light` 填建模时的灯光设置。
-4. 写 `reference.json`：`items` 里每件家具记 `style`（素材、尺寸、缩放）和 `at`（`RC_Item_<id>` 的世界矩阵），`rooms` 里每个房间记 `shell`（`contour` 或 `[x,z,width,depth]`，再加标高和层高）。`decor.py` 靠它判断家具是挪动了还是换掉了。
-5. 用 `PHOTO_DRAFT=1` 跑通，再出正式的一层，按“验收”检查，请用户看过再做其他楼层。
+新户型不用写配置。`photo_status` 返回 `auto: true` 时，分区、探针、灯光基准、曝光、材质、窗帘、植物和窗外景色都按项目自动生成，设计改了会自动重新推算。
+
+1. 录入户型。有 DXF 时用 `rc_floorplan` 的 `import_dxf`，只在本机处理，图里的房间名会一起读入。DWG 先请用户另存为 DXF。只有图片时，征得同意后用 `analyze` 云端识图，或在网页的编辑里对着图画。门窗要自己补，尺寸要核对。
+2. 按客户要的风格选材质，布置家具，`npm run check` 通过，`rc_run_audit` 没有严重问题。
+3. `photo_update` 先 `dryRun`，再正式更新。一套单层公寓就是一层。
+4. 按“验收”逐个房间看。常见调整写进 `private/photo-studio/options.json`，改完再更新：
+
+   | 键 | 含义 |
+   | --- | --- |
+   | `view` | 最低一层离室外地面多少米。省略时，单层且没有院子的当作 24 米高的公寓，其他当作落地 |
+   | `ev` | 房间 id → 曝光，每加 1 亮一倍。省略时按房间中央的亮度自动定 |
+   | `sun` | 定稿太阳的 `[方位角, 高度角]` |
+
+5. 请用户看过，再打包发给客户。
+
+自动配置能做到材质、光影和反射可信，但家具只有内置的样式，窗外是示意景色。要做到样板间的程度，再按下面的办法手工做。
+
+### 手工配置
+
+1. 选一个采光最好的房间，写 `decor.py`，用低采样出静帧反复调材质和光，请用户确认样片。只写 `decor.py`、不写 `house.json` 也可以，其余仍自动生成。
+2. 要自己定分区时写 `house.json`（不要带 `auto`），先只写一层。`light` 填建模时的灯光设置。写了它就不再自动推算，轮廓以后再改要重做分区。
+3. 写 `reference.json`：`items` 里每件家具记 `style`（素材、尺寸、缩放）和 `at`（`RC_Item_<id>` 的世界矩阵），`rooms` 里每个房间记 `shell`（`contour` 或 `[x,z,width,depth]`，再加标高和层高）。`decor.py` 靠它判断家具是挪动了还是换掉了。
+4. 用 `PHOTO_DRAFT=1` 跑通，再出正式的一层，按“验收”检查，请用户看过再做其他楼层。
 
 `decor.py` 的约定：工作目录是 `private/photo-studio`，读 `scene/project.json`，在 `scene/base.blend` 里运行，存成 `scene/final.blend`。公用函数在 `blender/photo_common.py`（环境变量 `RC_TOOLS` 给出目录）。窗外的物件名以 `远景`、`远山`、`地面`、`门前路`、`植物_t_back`、`植物_t_street` 开头，prep 会把它们归入远景。
 

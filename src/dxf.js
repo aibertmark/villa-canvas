@@ -1,4 +1,9 @@
-import { contourBounds, isSimplePolygon, signedArea } from './geometry.js'
+import { contourBounds, isSimplePolygon, pointInPolygon, polygonsOverlap, roomContour, signedArea } from './geometry.js'
+
+const KINDS = [['bath', /卫|浴|厕|洗手|bath|toilet|\bwc\b/i], ['sleep', /卧|客房|bed/i], ['terrace', /阳台|露台|balcony|terrace/i], ['lounge', /客|起居|living/i], ['kitchen', /厨|kitchen/i],
+  ['dining', /餐|dining/i], ['work', /书房|工作|study|office/i], ['courtyard', /院|花园|garden|yard/i]]
+/** 图纸里 TEXT、MTEXT 的格式码去掉，只留第一行文字。 */
+const label = text => text.replace(/\\P[\s\S]*$/i, '').replace(/\\[A-Za-z][^;\\]*;/g, '').replace(/[{}]/g, '').trim().slice(0, 40)
 
 function cleanVertices(raw, eps = 1e-4) {
   const out = []
@@ -28,7 +33,7 @@ export function parseDxf(text, { unitScale = null } = {}) {
   }
 
   let inEntities = false
-  const polygons = []
+  const polygons = [], texts = []
   let lineCount = 0
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
   const track = (x, y) => {
@@ -110,6 +115,21 @@ export function parseDxf(text, { unitScale = null } = {}) {
       continue
     }
 
+    if (val === 'TEXT' || val === 'MTEXT') {
+      i++
+      let x = null, y = null, words = ''
+      while (i < pairs.length && pairs[i][0] !== 0) {
+        const [c, v] = pairs[i++]
+        if (c === 10) x = Number(v)
+        else if (c === 20) y = Number(v)
+        else if (c === 3 || c === 1) words += v
+      }
+      words = label(words)
+      // 尺寸数字不是房间名。文字不计入图纸范围。
+      if (words && /\p{L}/u.test(words) && Number.isFinite(x) && Number.isFinite(y)) texts.push([x, y, words])
+      continue
+    }
+
     if (val === 'LINE') {
       i++
       let x1 = null, y1 = null, x2 = null, y2 = null
@@ -151,8 +171,10 @@ export function parseDxf(text, { unitScale = null } = {}) {
     const box = contourBounds(converted)
     const area = Math.abs(signedArea(converted))
     if (area < 0.5 || box.width < 0.5 || box.depth < 0.5 || box.width > 100 || box.depth > 100) continue
+    const inside = texts.find(([x, y]) => pointInPolygon((x - minX) * scale, (maxY - y) * scale, converted))?.[2]
     rooms.push({
-      name: '导入空间 ' + (rooms.length + 1),
+      name: inside || '导入空间 ' + (rooms.length + 1),
+      kind: KINDS.find(([, test]) => inside && test.test(inside))?.[0] || 'empty',
       layer: poly.layer,
       contour: converted,
       area: Number(area.toFixed(2))
@@ -169,4 +191,22 @@ export function parseDxf(text, { unitScale = null } = {}) {
       depth: Number(((maxY - minY) * scale).toFixed(3))
     }
   }
+}
+
+/** 把解析出的封闭空间加进项目，和已有房间重叠的跳过。replace 时先清掉旧户型、家具和线路。返回新增的房间。 */
+export function addDxfRooms(project, candidates, { replace = false } = {}) {
+  const pick = surface => project.materials.find(m => m.surface === surface)?.id, rooms = replace ? [] : [...project.rooms], added = []
+  for (const c of candidates) {
+    if (rooms.some(r => polygonsOverlap(c.contour, roomContour(r)))) continue
+    let n = rooms.length + 1
+    while (rooms.some(r => r.id === 'dxf_' + n)) n++
+    const room = { id: 'dxf_' + n, name: c.name, kind: c.kind || 'empty', height: 2.8, contour: c.contour, finishes: { floor: pick('floor'), wall: pick('wall'), wood: pick('wood') }, openings: [] }
+    rooms.push(room)
+    added.push(room)
+  }
+  if (!added.length) return added
+  project.version = 2
+  project.rooms = rooms
+  if (replace) { project.items = []; project.routes = []; delete project.links }
+  return added
 }

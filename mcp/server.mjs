@@ -21,7 +21,7 @@ const instructions = `Villa Canvas 本地户型与装修设计工具。
 - 误操作用 rc_manage_snapshots 的 undo 回滚。
 - 不要把推测尺寸写成实测值。解锁尺寸、标记已核实、云端 AI（识图、AI 精修、AI 规划）、云端渲染、外网下载素材、覆盖原始结构基准和永久删除都须先征得用户同意，相应动作要求显式确认参数。
 - 写实漫游用 rc_blender_and_render 的 walk_status、set_walk_quality、bake_walk、cloud_bake。bakeSize 为 256 地面预览、2048 或 4096 全表面。先传 dryRun=true，确认后再烘焙。修改几何或材质后查看 stale。
-- 要做照片级画面（漫游或效果图）时，先读 rc_blender_and_render 的 photo_guide（资源 villa-canvas://docs/photoreal 内容相同），按其中的流程和验收标准做。photo_status 查哪些楼层已过期，photo_update 在后台更新，photo_stop 停止。
+- 要做照片级画面（漫游或效果图）时，先读 rc_blender_and_render 的 photo_guide（资源 villa-canvas://docs/photoreal 内容相同），按其中的流程和验收标准做。新户型会自动生成配置，不用手写。photo_status 查哪些楼层已过期，photo_update 在后台更新，photo_stop 停止。
 - 烘焙或出终稿前先用 rc_blender_and_render 的 asset_qa 体检素材。submit 的 projection=panorama 出 360° 全景（宽为高的 2 倍），region 只渲染局部，便于低成本试渲。
 - Drive 项目先用 drive_status、drive_list，drive_save 新建快照，drive_queue 写入 Colab 队列，drive_flow 从 Drive 选择参考图并回存。上传前先预览。
 - 同一工具用 flow_status 查看 Google Flow 项目，flow_image 预览或生成，flow_gallery 查看本地图片。生成前确认上传的文件和额度消耗，不自动重试。

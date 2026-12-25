@@ -14,7 +14,8 @@ export function evidenceText(e) {
   lines.push('', '原始记录（时间与 IP 由访问程序记录，设备信息由客户浏览器提供）')
   for (const { key, event: v } of e.records) {
     lines.push('', `${exact(v.time)}  ${NEWS[v.type] || v.type}`, `  记录编号：${key}`, `  姓名：${v.name || '未填写'}`, `  IP：${v.ip}　${v.place} ${v.network}`, `  浏览器：${v.ua}`, `  设备：${Object.values(v.device).filter(Boolean).join('；')}`, `  设备标识：${v.fingerprint}`)
-    if (v.text) lines.push(`  位置：${v.roomName || ''}`, `  意见：${v.text}`)
+    if (v.round) lines.push(`  第 ${v.round} 次修改，共可提 ${v.revisions} 次`)
+    for (const n of v.notes || (v.text ? [v] : [])) lines.push(`  位置：${n.roomName || ''}`, `  意见：${n.text}`)
     if (v.terms) lines.push('  当时显示的约定：', ...v.terms.map((t, i) => `    ${i + 1}. ${t}`))
   }
   return lines.join('\n') + '\n'
@@ -83,6 +84,7 @@ export function clientsPanel({ el, button, notify, dialog, body, badge, saveText
     const more = r.state === 'reviewing' ? `，到 ${exact(r.deadline)} 自动通过` : ['accepted', 'auto'].includes(r.state) ? `，${exact(r.at)}${r.name ? '，' + r.name : ''}` : ''
     box.dataset.state = r.state
     box.append(el('strong', '验收：' + REVIEW[r.state] + more))
+    if (r.revisions) box.append(el('small', `修改次数：已用 ${r.revisions.used} 次，共 ${r.revisions.limit} 次`))
     const said = [...r.feedback, ...r.earlier.flatMap(e => e.feedback.map(f => ({ ...f, old: true })))]
     for (const f of said) {
       const one = el('blockquote')
@@ -127,6 +129,14 @@ export function clientsPanel({ el, button, notify, dialog, body, badge, saveText
     if (['live', 'update_ready'].includes(link.state)) ask('撤销', 'revoke')
     if (link.canClean) ask('清理', 'clean')
     row.append(text, acts)
+    if (link.draftRevisions !== undefined) {
+      const times = el('input')
+      Object.assign(times, { type: 'number', min: 0, max: 20, value: link.draftRevisions, disabled: busy || Boolean(running) })
+      times.onchange = async () => { if (await act({ action: 'revisions', client: link.client, id: link.id, revisions: Number(times.value) })) notify('已改好，上传后对客户生效。') }
+      const box = field('这次上传允许修改（次）', times)
+      box.classList.add('client-times')
+      row.append(box)
+    }
     if (link.review) row.append(reviewBox(link))
     if (asking?.id === link.id) row.append(confirmBox(link))
     return row
@@ -143,7 +153,11 @@ export function clientsPanel({ el, button, notify, dialog, body, badge, saveText
       for (const key in STAGE) { const o = el('option', STAGE[key]); o.value = key; o.selected = key === client.stage; stage.append(o) }
       stage.disabled = busy
       stage.onchange = () => act({ id: client.id, stage: stage.value }, 'PUT')
-      head.append(stage)
+      const times = el('input'), box = field('可提修改（次）', times)
+      Object.assign(times, { type: 'number', min: 0, max: 20, value: client.revisions ?? 1, disabled: busy, title: '客户最多可以提几次修改。只对之后打包的链接生效。' })
+      times.onchange = () => act({ id: client.id, revisions: Number(times.value) }, 'PUT')
+      box.classList.add('client-times')
+      head.append(box, stage)
     }
     if (data.here === client.id) head.append(el('span', '当前项目', 'client-here'))
     else {
