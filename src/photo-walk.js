@@ -3,8 +3,10 @@ import * as T from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import { photoSun } from './sunlight.js'
+import { packedStore } from './photo-packed.js'
 
-const root = '/photo/', PARTS = 40, BODIES = 8, LAMPS = 4, CUTS = 12, SHADOW = 4096
+// Relative to this file, so a client package works under any address.
+const root = new URL('../photo/', import.meta.url).href, PARTS = 40, BODIES = 8, LAMPS = 4, CUTS = 12, SHADOW = 4096
 const RAD = Math.PI / 180
 
 /** Unit vector towards the sun in project axes, from [azimuth, altitude] in degrees. Azimuth 0 is up on the plan. */
@@ -32,7 +34,7 @@ async function bytes(file) {
   return new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
 }
 
-async function lightTexture(info) {
+async function wholeTexture(info) {
   const data = new Uint32Array(await bytes(info.file)), mips = []
   let w = info.w, h = info.h, at = 0
   for (let i = 0; i < info.levels; i++) {
@@ -162,6 +164,8 @@ export function movingParts(uniforms) {
 
   return {
     slots,
+    // Newly arrived pieces: look again for the parts that were not found before.
+    renew() { for (const [object, slot] of slots) if (!slot.i) slots.delete(object) },
     update(movers, scene, camera) {
       const bodies = []
       for (const [object, info] of movers || []) {
@@ -211,7 +215,7 @@ export function photoWalk({ renderer, info, failed }) {
       if (!set || broken.has(set.id)) return false
       if (current?.id === set.id) {
         if (waiting) { waiting.dispose(); waiting = null }
-        return current.ready.usable
+        return current.ready.usable && current.ready.has(id)
       }
       if (waiting?.id !== set.id) {
         waiting?.dispose()
@@ -228,7 +232,7 @@ export function photoWalk({ renderer, info, failed }) {
       current?.dispose()
       current = waiting
       waiting = null
-      return true
+      return current.ready.has(id)
     },
     // effects: live meshes on one layer (flames, water, screens) drawn into the baked picture with correct depth.
     draw(camera, id, effects) { return current?.draw(camera, id, effects) },
@@ -256,7 +260,7 @@ export function roomBalance(now, baked, { kelvinToColor, curtained = false }) {
 }
 
 function photoArea({ renderer, info, lut }) {
-  const scene = new T.Scene(), ready = { usable: false }, probes = info.probes
+  const scene = new T.Scene(), ready = { usable: false, has: () => true }, probes = info.probes, store = info.packed && packedStore(root)
   const vectors = pick => ({ value: probes.map(p => new T.Vector3(...pick(p))) })
   const uniforms = {
     uAt: vectors(p => p.at), uBox0: vectors(p => p.box[0]), uBox1: vectors(p => p.box[1]),
@@ -375,8 +379,8 @@ function photoArea({ renderer, info, lut }) {
     material.customProgramCacheKey = () => ['photo', probes.length, live ? 'X' : outside ? 'O' + group[0] : group[0], !!lampMap, floor, brass, seeThrough, sunny, soft, !!fan, !!bounce].join()
   }
 
-  async function group(name, map, lampMap, fan, bounce) {
-    const gltf = await new GLTFLoader().loadAsync(root + info.id + '_' + name + '.glb')
+  async function group(name, map, lampMap, fan, bounce, file) {
+    const gltf = file ? await new GLTFLoader().parseAsync(await store.model(file), '') : await new GLTFLoader().loadAsync(root + info.id + '_' + name + '.glb')
     if (closed) return free(gltf.scene)
     const seen = new Set(), channel = info.lm[name]
     gltf.scene.traverse(o => {
@@ -391,8 +395,35 @@ function photoArea({ renderer, info, lut }) {
       else if (o.material.transparent) o.renderOrder = 2
     })
     gltf.scene.updateMatrixWorld(true)
-    groups[name] = gltf.scene
-    scene.add(gltf.scene)
+    // Pieces that arrive while the visitor is walking go to the graphics card one picture at a time.
+    if (file && ready.usable) for (const m of seen) for (const t of Object.values(m)) if (t?.isTexture && !closed) { renderer.initTexture(t); await new Promise(done => setTimeout(done, 8)) }
+    if (closed) return free(gltf.scene)
+    if (groups[name]) groups[name].add(gltf.scene)
+    else scene.add(groups[name] = gltf.scene)
+    parts.renew()
+    return gltf.scene
+  }
+
+  // A shared package brings the first room, then the rest behind the visitor's back.
+  async function packedGroups(light, own) {
+    const { start, parts: list } = info.packed, open = async ({ group: name, file }) => {
+      if (name !== 'S') { const root = await group(name, light[name] || null, own[name], null, null, file); if (info.suns && name !== 'G' && !closed) cast(root, true); return }
+      shell = (await new GLTFLoader().parseAsync(await store.model(file), '')).scene
+      shell.updateMatrixWorld(true)
+      cast(shell, false)
+    }
+    const early = list.filter(p => p.early).map(open)
+    if (start) ready.has = id => id === start
+    await Promise.all(early)
+    ready.usable = true
+    const late = list.filter(p => !p.early), inside = late.filter(p => p.group !== 'Vo').map(open), garden = late.filter(p => p.group === 'Vo').map(open)
+    await Promise.all(inside)
+    ready.has = id => !info.rooms[id].open
+    await Promise.all(garden)
+    ready.has = () => true
+    // The first maps already look right; sharper ones are a bonus.
+    await store.refine().catch(() => {})
+    store.stop()
   }
 
   const sky = new T.Mesh(new T.SphereGeometry(300, 32, 16), new T.ShaderMaterial({
@@ -573,6 +604,8 @@ function photoArea({ renderer, info, lut }) {
     const has = k => info.groups.includes(k), maplike = ['A', 'B', 'C'].filter(has)
     const fans = Object.fromEntries(await Promise.all(Object.entries(info.tex).filter(([k]) => /^sun_|_sun$/.test(k)).map(async ([k, v]) => [k, await lightLayers(v)])))
     owned.push(...Object.values(fans))
+    if (store) for (const p of info.packed.parts) if (p.early) store.expect(p.file)
+    const lightTexture = store ? store.light : wholeTexture
     const [far, table, ...maps] = await Promise.all([lightTexture(info.tex.far), bytes(lut.file), ...maplike.map(k => lightTexture(info.tex['lm_' + k] || info.tex[k])), ...probes.map(p => lightTexture(info.tex[p.tex])),
       ...(info.lamp ? [...maplike.map(k => info.tex['lamp_' + k] ? lightTexture(info.tex['lamp_' + k]) : null), ...probes.map(p => lightTexture(info.tex[p.tex + '_lamp']))] : [])])
     owned.push(far, ...maps.filter(Boolean))
@@ -621,6 +654,7 @@ function photoArea({ renderer, info, lut }) {
     if (info.suns) owned.push(pm)
     else pm.dispose()
     scene.environment = uniforms.uProbe0.value
+    if (store) { await packedGroups(light, own); if (closed) release(); return }
     await Promise.all(['A', 'B', 'G', 'Vi'].filter(has).map(k => group(k, light[k] || null, own[k], fans['sun_' + k], bounces[k])))
     if (info.cast && !closed) {
       shell = (await new GLTFLoader().loadAsync(root + info.id + '_S.glb')).scene
@@ -807,6 +841,7 @@ function photoArea({ renderer, info, lut }) {
     })
   }
   function release() {
+    store?.stop()
     free(scene)
     if (shell) free(shell)
     sunTarget?.depthTexture.dispose()

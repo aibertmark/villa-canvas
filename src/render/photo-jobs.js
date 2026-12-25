@@ -182,8 +182,24 @@ export function zoneSteps(zone, stage, suns = 12) {
   return steps
 }
 /** Directions baked per zone, as photo_zone.py reads them. */
-const sunCount = ({ sun = [220, 24], suns }) => suns ? 1 + suns.filter(s => s.join() !== sun.join()).length : 12
+export const sunCount = ({ sun = [220, 24], suns }) => suns ? 1 + suns.filter(s => s.join() !== sun.join()).length : 12
 const LABEL = { build: '按最新设计建模', decor: '布置材质与软装', prep: '整理模型', flip: '检查朝向', far: '窗外远景', cast: '整理遮挡', sky: '计算天光', one: '计算阳光反弹', sun: '计算阳光反弹', lamp: '计算灯光', shell: '修补暗斑', export: '导出模型', pack: '打包画面', publish: '换上新画面' }
+
+/** Puts a finished floor in place of the old one. The manifest is written last, so a failure leaves the old picture working. */
+export async function publishZone(root, zone, from, sign, order) {
+  const to = output(root)
+  await mkdir(to, { recursive: true })
+  const fresh = await readJson(path.join(from, 'manifest.json')), entry = fresh?.sets.find(s => s.id === zone)
+  const names = (await readdir(from)).filter(n => n !== 'manifest.json')
+  if (!entry || !names.some(n => n === zone + '_A.glb')) throw new Error('打包结果不完整，原来的画面保持不变。')
+  const manifest = await readJson(path.join(to, 'manifest.json'), { version: fresh.version, lut: fresh.lut, sets: [] })
+  for (const n of names) await rename(path.join(from, n), path.join(to, n))
+  Object.assign(entry, { sign, bakedAt: new Date().toISOString() })
+  manifest.sets = [...manifest.sets.filter(s => s.id !== zone), entry].sort((x, y) => order.indexOf(x.id) - order.indexOf(y.id))
+  await writeJson(path.join(to, 'manifest.json'), manifest)
+  for (const n of await readdir(to)) if (n.startsWith(zone + '_') && !names.includes(n)) await rm(path.join(to, n), { force: true })
+  await rm(from, { recursive: true, force: true })
+}
 
 async function run(root, id, zoneIds) {
   const { dir, house, project } = await setup(root)
@@ -247,22 +263,6 @@ async function run(root, id, zoneIds) {
     await blender(null, 'photo_denoise.py', raw, env)
     for (const file of raw) await rm(path.join(dir, file), { force: true })
   }
-  async function publish(zone) {
-    const from = stageOf(zone), to = output(root)
-    await mkdir(to, { recursive: true })
-    const fresh = await readJson(path.join(from, 'manifest.json')), entry = fresh.sets.find(s => s.id === zone)
-    const names = (await readdir(from)).filter(n => n !== 'manifest.json')
-    if (!entry || !names.some(n => n === zone + '_A.glb')) throw new Error('打包结果不完整，原来的画面保持不变。')
-    const manifest = await readJson(path.join(to, 'manifest.json'), { version: fresh.version, lut: fresh.lut, sets: [] })
-    for (const n of names) await rename(path.join(from, n), path.join(to, n))
-    Object.assign(entry, { sign: signs[zone], bakedAt: new Date().toISOString() })
-    const order = Object.keys(house.zones)
-    manifest.sets = [...manifest.sets.filter(s => s.id !== zone), entry].sort((x, y) => order.indexOf(x.id) - order.indexOf(y.id))
-    await writeJson(path.join(to, 'manifest.json'), manifest)
-    for (const n of await readdir(to)) if (n.startsWith(zone + '_') && !names.includes(n)) await rm(path.join(to, n), { force: true })
-    await rm(from, { recursive: true, force: true })
-  }
-
   try {
     const common = await scripts(['photo_common.py', 'photo_zone.py'])
     const decor = await readFile(path.join(dir, 'decor.py'), 'utf8') + await readFile(path.join(dir, 'cams.py'), 'utf8').catch(() => '')
@@ -293,7 +293,7 @@ async function run(root, id, zoneIds) {
           if (!await exists(path.join(dir, file))) throw new Error('没有生成场景文件。')
           state.seconds[name] = Math.round((Date.now() - started) / 1000)
         }
-      } else if (s.id === 'publish') await publish(s.zone)
+      } else if (s.id === 'publish') await publishZone(root, s.zone, stageOf(s.zone), signs[s.zone], Object.keys(house.zones))
       else {
         const { light, label, ...config } = house.zones[s.zone], folder = path.join(dir, 'zones', s.zone)
         if (s.fresh) chain = hash(dir, signs[s.zone], config, decor, common, draft)

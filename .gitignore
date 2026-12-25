@@ -37,6 +37,10 @@
 !/src/*.js
 !/src/*.css
 !/src/render/*.js
+!/src/share/*.js
+!/src/share/*.css
+!/src/share/*.html
+!/src/share/wrangler.toml
 
 # 个人数据与本机产物，任何层级都不收。
 /private/

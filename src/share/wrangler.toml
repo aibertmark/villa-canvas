@@ -1,0 +1,9 @@
+# Cloudflare Worker 配置。桶保持私有，不要开启 r2.dev 或公开域名。
+name = "villa-share"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+
+[[r2_buckets]]
+binding = "SHARES"
+bucket_name = "villa-shares"

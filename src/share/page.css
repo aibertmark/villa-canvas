@@ -1,0 +1,19 @@
+/* 客户看的分享页：封面、载入进度，以及漫游里不需要的控件。 */
+body.share{display:block;margin:0;min-height:100dvh;overflow:hidden;background:#102424;color:#f3faf6}
+.share #view{position:fixed;inset:0;visibility:hidden}
+body.share .share-cover{position:fixed;inset:0;display:grid;grid-template:none;place-content:center;justify-items:center;gap:16px;padding:24px;text-align:center;background:#102424}
+.share-cover h1{margin:0;font-size:clamp(26px,4vw,42px);font-weight:600;color:inherit;text-wrap:balance}
+.share-cover p{margin:0;max-width:34em;line-height:1.7;color:#bad0cc}
+.share-cover .share-note{font-size:13px}
+/* 主程序的样式在小屏上会隐藏 #hint，这里的提示和报错必须看得到。 */
+.share-cover #hint{display:block;overflow:visible;white-space:normal;color:#f1d9a4}
+.share-cover #hint:empty{display:none}
+.share-cover button{min-height:48px;padding:12px 30px;border:0;border-radius:12px;background:#d1f2dc;color:#173833;font-size:16px;font-weight:600;cursor:pointer}
+.share-cover button:disabled{background:#ffffff1c;color:#bad0cc;cursor:default}
+.share-load{position:absolute;inset:0;z-index:5;display:grid;place-content:center;justify-items:center;gap:14px;background:#102424;transition:opacity .5s}
+.share-load[data-done]{opacity:0;pointer-events:none}
+.share-load progress{width:min(320px,70vw);accent-color:#91e2bb}
+.share-load p{margin:0;color:#bad0cc;font-variant-numeric:tabular-nums}
+.share-rest{position:absolute;right:16px;top:72px;z-index:4;margin:0;padding:6px 12px;border-radius:9px;background:#102424c4;color:#d7ebe4;font-size:13px;font-variant-numeric:tabular-nums;pointer-events:none}
+.share-rest:empty{display:none}
+.rc-tour.client .rt-quality,.rc-tour.client .rt-file,.rc-tour.client [data-do=vr],.rc-tour.client .rt-controls>small{display:none}

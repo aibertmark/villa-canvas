@@ -190,7 +190,7 @@ export function devices({scene,p,rooms,nav,stops,settings,doors,act,itemHolders}
     }
     const items=p.items.filter(it=>it.room===r.id)
     // Fully furnished GLB rooms should not acquire demo appliances or collision boxes.
-    const fitted=items.length>0 && items.every(i=>!i.preview && i.asset)
+    const fitted=!!p.share || items.length>0 && items.every(i=>!i.preview && i.asset)
     const placed=type=>items.some(i=>!i.preview&&identify(i)===type)
     const tv=items.find(i=>i.preview&&identify(i)==='tv')
     const screen=fitted||placed('tv')?null:tv?group(root,[b.x+tv.position[0],b.z+tv.position[2]],e+tv.position[1],tv.rotation?.[1]||0):anchor(1.32,1.42)

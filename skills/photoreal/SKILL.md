@@ -67,6 +67,12 @@ description: 用本机 Blender Cycles 为 Villa Canvas 项目制作照片级画�
 
 测试用的环境变量：`PHOTO_DRAFT=1` 用四分之一尺寸和很少的采样跑通全流程，约 7 分钟，成品只能用来检查流程；`PHOTO_ADOPT=prep,flip,far,lamp` 按步骤名开头承认已有的结果，脚本改了但算法没变时用，仅在确认烘焙与当前设计一致时使用；`PHOTO_PYTHON` 指定 Python。
 
+### 用 Colab 计算
+
+`npm run photo:cloud -- . <分区> <显卡>` 把一层放到 Colab GPU 上算，流程与数据范围见仓库里的 `docs/CLOUD_RENDER.md`。会上传这一层的场景并消耗计算单元，先征得用户同意。成品不自动替换现有画面。
+
+GPU 由 `photo_gpu.py` 在每个脚本之前切换。不要为了支持 GPU 去改 `photo_common.py` 等脚本，它们的内容是断点钥匙的一部分，一改就会让所有楼层的已有烘焙作废。
+
 ## 画面从哪里来
 
 按影响大小排序。画面不像照片时，从上往下检查，不要先去加采样。
