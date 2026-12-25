@@ -8,6 +8,9 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { clientProject, fixedSun, packShare, pageFiles, plainGlb } from '../src/share/pack.js'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { createMcpServer } from '../mcp/server.mjs'
 import { createPreview } from '../src/share/preview.js'
 import { pushShare, revokeShare } from '../src/share/publish.js'
 
@@ -141,6 +144,8 @@ test('用 wrangler 上传时 share.json 排最后，撤销时最先删', async t
   t.after(() => { delete process.env.WRANGLER; return rm(root, { recursive: true, force: true }) })
   await mkdir(home, { recursive: true })
   await writeFile(join(home, 'share.json'), JSON.stringify({ expires: new Date(Date.now() + 864e5), files: { 'index.html': '', 'photo/x.bin': '' } }))
+  await mkdir(join(home, 'photo')); await writeFile(join(home, 'photo', 'x.bin'), 'x')
+  await assert.rejects(pushShare(root, id, 'wrangler:b'), /文件不全/); await writeFile(join(home, 'index.html'), '')
   await writeFile(join(root, 'fake'), `#!/bin/sh\necho "$3 $4" >> '${log}'\n`, { mode: 0o755 })
   process.env.WRANGLER = join(root, 'fake')
   await pushShare(root, id, 'wrangler:b'); await revokeShare(root, id, 'wrangler:b')
@@ -148,6 +153,56 @@ test('用 wrangler 上传时 share.json 排最后，撤销时最先删', async t
   assert.deepEqual(calls.slice(0, 2), ['put ' + at('photo/x.bin'), 'put ' + at('index.html')])
   assert.deepEqual(calls.slice(2, 4), ['put ' + at('share.json'), 'delete ' + at('share.json')])
   assert.equal(calls.length, 6)
+})
+
+test('MCP：打包、预览、上传、更新和撤销，改变线上内容前必须确认', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'share-mcp-')), at = (...p) => join(root, 'private', ...p), log = join(root, 'log')
+  t.after(() => { delete process.env.WRANGLER; return rm(root, { recursive: true, force: true }) })
+  await mkdir(at('photo-walk'), { recursive: true })
+  await writeFile(at('project.json'), JSON.stringify(example))
+  for (const [n, d] of [['g_A.glb', model], ['lut.bin', gzipSync('lut')]]) await writeFile(at('photo-walk', n), d)
+  await writeFile(at('photo-walk', 'manifest.json'), JSON.stringify({ version: 2, lut: { file: 'lut.bin', n: 1 }, sets: [{ id: 'g', rooms: { [room.id]: {} }, tex: {} }] }))
+  await writeFile(join(root, 'fake'), `#!/bin/sh\n[ "$1" = whoami ] && echo 'You are logged in as someone-private' && exit 0\necho "$3 $4" >> '${log}'\n`, { mode: 0o755 })
+  process.env.WRANGLER = join(root, 'fake')
+  const { server } = await createMcpServer({ root }), client = new Client({ name: 'test', version: '1.0.0' }), [a, b] = InMemoryTransport.createLinkedPair()
+  await Promise.all([server.connect(a), client.connect(b)]); t.after(() => client.close())
+  const ask = async args => { const r = await client.callTool({ name: 'rc_share_link', arguments: args }); return r.isError ? { failed: r.content[0].text } : JSON.parse(r.content[0].text) }
+  const finish = async args => { const r = await ask(args); assert.equal(r.job?.state, 'running', r.failed); const { job } = await ask({ action: 'status', waitSeconds: 30 }); assert.equal(job.state, 'done', job.error); return job.result }
+  const state = async () => (await ask({ action: 'status' })).links[0]?.state, calls = async () => (await readFile(log, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean)
+
+  assert.match((await ask({ action: 'check' })).reason, /setup/)
+  for (const bad of [{ bucket: '/tmp/x' }, { bucket: 'wrangler:../x' }, { site: 'http://a.example' }, { site: 'https://a.example/x' }]) assert.ok((await ask({ action: 'setup', ...bad })).failed)
+  assert.match((await ask({ action: 'pack', zones: ['x'] })).failed, /可分享的楼层：g/)
+  assert.ok((await ask({ action: 'pack', zones: ['g'], dryRun: true })).clientSees.length)
+  assert.equal((await ask({ action: 'status' })).job, null)
+  const { id, online } = await finish({ action: 'pack', zones: ['g'], title: '方案一', days: 7 })
+  assert.equal(online, false); assert.equal(await state(), 'packed')
+  const page = await fetch((await ask({ action: 'preview', id })).url)
+  assert.equal(page.status, 200); assert.match(await page.text(), /page\.js/)
+
+  assert.match((await ask({ action: 'publish', id, confirmOnline: true })).failed, /目的地/)
+  await ask({ action: 'setup', bucket: 'wrangler:test-bucket', site: 'https://share.invalid' })
+  const ready = await ask({ action: 'check' })
+  assert.equal(ready.ready, true); assert.doesNotMatch(JSON.stringify(ready), /someone-private/)
+  assert.equal((await ask({ action: 'publish', id, dryRun: true })).url, `https://share.invalid/s/${id}/`)
+  for (const action of ['publish', 'revoke']) for (const extra of [{}, { confirmOnline: false }]) assert.match((await ask({ action, id, ...extra })).failed, /confirmOnline/)
+  assert.deepEqual(await calls(), [])
+  await finish({ action: 'publish', id, confirmOnline: true })
+  assert.equal((await calls()).at(-1), `put test-bucket/shares/${id}/share.json`); assert.equal(await state(), 'live')
+
+  // 更新后还没上传就撤销：线上的旧文件也要删掉。
+  assert.equal((await finish({ action: 'pack', zones: ['g'], id })).id, id)
+  assert.equal(await state(), 'update_ready')
+  await finish({ action: 'revoke', id, confirmOnline: true })
+  assert.ok((await calls()).includes(`delete test-bucket/shares/${id}/project.json`)); assert.equal(await state(), 'revoked')
+
+  await writeFile(at('share', 'job.lock'), String(process.pid))
+  assert.match((await ask({ action: 'pack', zones: ['g'] })).failed, /已有一个/)
+  await writeFile(at('share', 'job.json'), JSON.stringify({ job: 'x', state: 'running', pid: 2 ** 30 }))
+  assert.equal((await ask({ action: 'status' })).job.state, 'interrupted')
+  const sandbox = await createMcpServer({ root, example: true }), other = new Client({ name: 'test', version: '1.0.0' }), [c, d] = InMemoryTransport.createLinkedPair()
+  await Promise.all([sandbox.server.connect(c), other.connect(d)]); t.after(() => other.close())
+  assert.match((await other.callTool({ name: 'rc_share_link', arguments: { action: 'status' } })).content[0].text, /只读/)
 })
 
 test('封面的提示和报错不会被主程序的小屏样式隐藏', async () => {

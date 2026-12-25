@@ -141,6 +141,19 @@ npm run share:pack -- <项目目录> f3 --title=方案一 --update=<编号>
 npm run share:publish -- revoke <项目目录> <编号> wrangler:villa-shares
 ```
 
+也可以让接入 MCP 的 AI 用 `rc_share_link` 完成，做法相同：
+
+| action | 用法 |
+| --- | --- |
+| `status` | 查看可分享的楼层、已有链接、任务进度。传 `waitSeconds` 可等任务结束，最多 45 秒 |
+| `check` | 检查上传工具是否装好并登录 |
+| `setup` | 首次使用时填 `bucket`（如 `wrangler:villa-shares`）和 `site`（如 `https://view.example.com`），只存在本机 |
+| `pack` | 打包 `zones`，可设 `title`、`days`、`sun`。带上已有的 `id` 就是更新那个链接。先用 `dryRun` 查看客户能看到的房间名 |
+| `preview` | 返回本机预览地址 |
+| `publish`、`revoke` | 上传或撤销。先用 `dryRun` 查看内容，执行须征得用户同意并传 `confirmOnline=true` |
+
+打包、上传和撤销在后台执行，每次一个，关掉 AI 客户端也会做完。
+
 - `share:pack` 只打包画面已生成的楼层，结果在 `private/share/<编号>/`。它按白名单写入资料：房间名、门窗、材质颜色和家具占位尺寸。家具不单独提供模型文件，画面里的模型来源名称也会去掉。房间名客户看得到，打包前请先检查。
 - 默认只保留固定日照，画面与默认时刻相同，并把光照贴图、模型和贴图一起压缩。实测一层从 278 MB 降到 50 MB，与压缩前逐房间比较，平均差约为 1/255。贴图转换用 Blender 自带的图像库，没有 Blender 时沿用原图，体积会大一些。
 - 客户先等最大的室内房间，载入后就能进入，其余房间和室外在后台补齐。手机和内存小的电脑不取最细一层光照贴图。
