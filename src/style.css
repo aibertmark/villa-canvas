@@ -67,6 +67,10 @@ footer :is(button, select) { font-size: 14px }
 }
 .categories { margin-block: 16px 18px }
 .categories button { flex: 1; padding-inline: 5px; font-size: 14px }
+.dxf-read ul { margin: 6px 0; padding-left: 18px }
+.dxf-read li { margin-block: 6px }
+.dxf-read input { width: 100%; padding: 6px 10px; font: inherit }
+.dxf-read li button { width: auto; height: auto; min-height: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; white-space: normal; overflow: visible; text-decoration: underline; text-underline-offset: 3px }
 .detail { margin-block: 12px; padding-left: 13px; border-left: 2px solid var(--rule); font-size: 14px }
 
 /* 材质色卡 */

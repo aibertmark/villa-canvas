@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { exampleProject } from './support.mjs'
 import { collectCadSchedules, generateBoqCsv, generateCadDxf, generateCadSvg } from '../src/cad.js'
-import { parseDxf } from '../src/dxf.js'
+import { parseDxf } from '../src/dxf-rooms.js'
 
 
 test('generateCadDxf 导出合法 AutoCAD 2007 毫米级施工图，包含建筑墙体、轴网、尺寸、家具与水电全专业图层', () => {

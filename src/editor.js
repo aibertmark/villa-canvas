@@ -566,6 +566,7 @@ export function createEditor({ getProject, getRoom, setRoom, getLevel = () => 1,
 
   async function uploadFile(file) {
     const safeName = safeAssetFilename(file.name)
+    if (/\.dwg$/i.test(file.name)) return notify('读不了 DWG。请在 CAD 软件里另存为 DXF（ASCII 格式）再上传。')
     if (!safeName) return notify('仅支持 PNG、JPG、WebP、PDF 或 DXF 平面图文件。')
     notify('正在上传平面图…')
     try {
@@ -579,10 +580,10 @@ export function createEditor({ getProject, getRoom, setRoom, getLevel = () => 1,
       const project = getProject()
       project.version = 2
       if (/\.dxf$/i.test(safeName)) {
-        pendingDxf = { file: safeName, ...data.dxf }
+        pendingDxf = { file: safeName, ...data.dxf, plan: Math.max(0, data.dxf.plans.findIndex(p => p.chosen)), level: getLevel() || 1 }
         project.floorplan = { file: safeName, pixelsPerMeter: 100, origin: [0, 0] }
         dirty = true
-        notify('DXF 解析完成：检测到 ' + (data.dxf?.rooms?.length || 0) + ' 个封闭空间。')
+        notify(data.dxf.rooms.length ? `读出 ${data.dxf.rooms.length} 个房间，请在右侧核对后导入。` : '图里没有围出房间。')
         onMutate()
         return
       }
@@ -630,15 +631,51 @@ export function createEditor({ getProject, getRoom, setRoom, getLevel = () => 1,
     }
   }
 
+  const dxfPlan = () => pendingDxf.plans[pendingDxf.plan]
+  /** 图纸读出的结果：选哪张图、放哪一层、要核对什么。导入后提示留着，点一下跳到那间房。 */
+  function dxfBox() {
+    const box = el('section', '', 'detail dxf-read'), { plans, done } = pendingDxf, { rooms, review, size } = dxfPlan(), project = getProject()
+    const count = kind => rooms.flatMap(r => r.openings).filter(o => o.kind === kind).length, archways = count('archway')
+    const summary = `${rooms.length} 间房，${count('door')} 扇门，${count('window')} 扇窗${archways ? `，${archways} 个洞口` : ''}`
+    box.append(el('strong', (done ? '已导入 ' : '图纸读出 ') + summary), el('p', `总尺寸约 ${size.width.toFixed(2)} × ${size.depth.toFixed(2)} 米，图纸单位 ${pendingDxf.unitGuess}`))
+    if (!done && plans.length > 1) {
+      const pick = el('select')
+      pick.append(...plans.map((p, i) => { const o = el('option', `${p.title}（${p.rooms.length} 间）`); o.value = i; return o }))
+      pick.value = pendingDxf.plan
+      pick.onchange = () => { pendingDxf.plan = Number(pick.value); onMutate() }
+      box.append(el('small', '文件里有几张图，用哪一张'), pick)
+    }
+    if (!done) {
+      const level = el('input')
+      Object.assign(level, { type: 'number', min: -5, max: 50, step: 1, value: pendingDxf.level })
+      level.onchange = () => { const v = Number(level.value); if (Number.isInteger(v) && v && v >= -5 && v <= 50) pendingDxf.level = v; else level.value = pendingDxf.level }
+      box.append(button(project.rooms.length ? '替换现有户型' : '导入', () => importDxfRooms(true), 'primary full'))
+      if (project.rooms.length) box.append(el('small', '或者加到第几层（-1 是地下一层）'), level, button('加到这一层', () => importDxfRooms(false), 'muted full'))
+    }
+    if (review.length) {
+      const list = el('ul')
+      for (const v of review) {
+        const li = el('li'), room = done && v.room && project.rooms.find(r => done.includes(r.id) && r.name === v.room)
+        li.append(room ? button(v.text, () => { setRoom(room.id); onMutate() }) : el('span', v.text))
+        list.append(li)
+      }
+      box.append(el('p', `需要核对 ${review.length} 处：`), list)
+    }
+    if (done) box.append(button('核对完了', () => { pendingDxf = null; onMutate() }, 'muted full'))
+    return box
+  }
+
   function importDxfRooms(replaceAll) {
     if (!pendingDxf?.rooms?.length) return
     const project = getProject()
     if (replaceAll && project.rooms.length && !confirm('替换户型会移除原房间、家具和线路，继续？')) return
-    const added = addDxfRooms(project, pendingDxf.rooms, { replace: replaceAll }).length
-    if (!added) return notify('没有可导入的新房间（均与现有空间重叠）。')
+    const { rooms, thicknessMm } = dxfPlan(), level = replaceAll ? 1 : pendingDxf.level
+    const added = addDxfRooms(project, rooms, { replace: replaceAll, level, thicknessMm })
+    if (!added.length) return notify('没有可导入的新房间（均与现有空间重叠）。')
     dirty = true
-    setRoom(project.rooms[0]?.id || null)
-    notify(`已从 DXF 导入 ${added} 个房间，请复核水电点位。`)
+    pendingDxf.done = added.map(r => r.id)
+    setRoom(level === 1 ? null : added[0].id)
+    notify(`已导入 ${added.length} 个房间，请逐条核对右侧的提示。`)
     onMutate({ rebuildScene: true })
   }
 
@@ -1227,12 +1264,10 @@ export function createEditor({ getProject, getRoom, setRoom, getLevel = () => 1,
     }
 
     if (pendingDxf?.rooms?.length) {
-      const box = el('section', '', 'detail')
-      box.append(
-        el('strong', 'DXF 识别到 ' + pendingDxf.rooms.length + ' 个封闭空间（推测单位 ' + pendingDxf.unitGuess + '）'),
-        button('追加导入到当前项目', () => importDxfRooms(false), 'primary'),
-        button('清空旧房间并替换为 DXF 户型', () => importDxfRooms(true), 'muted full')
-      )
+      panel.append(dxfBox())
+    } else if (pendingDxf) {
+      const box = el('section', '', 'detail dxf-read')
+      box.append(el('strong', '图里没有围出房间'), el('p', pendingDxf.review[0]?.text || '墙线可能没有连上，或者整张图是一张图片。可以改传图片，对着底图描。'))
       panel.append(box)
     }
 

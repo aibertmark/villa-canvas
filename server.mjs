@@ -14,7 +14,7 @@ import { clientOf, clientRoot, createClient, hubOf, listClients, updateClient, O
 import { evidence, ledger, setRevisions, startShare } from './src/share/jobs.js'
 import { generateBoqCsv, generateCadDxf, generateCadSvg } from './src/cad.js'
 import { calibrateProjectDimensions } from './src/calibrate.js'
-import { parseDxf } from './src/dxf.js'
+import { parseDxf } from './src/dxf-rooms.js'
 import { planFurnitureWithAI } from './src/furniture-ai.js'
 import {
   importPolyHavenHdri, importPolyHavenTexture, searchBlenderKit, searchPolyHaven
@@ -284,6 +284,8 @@ export async function savePrivateAsset(name, buffer, { root = appRoot } = {}) {
   if (!Buffer.isBuffer(buffer) || buffer.length === 0 || buffer.length > limit) {
     throw Object.assign(new Error('素材文件为空或超出大小限制。'), { status: 400 })
   }
+  // 图纸先读一遍，读不了的不存。
+  const dxf = ext === '.dxf' && parseDxf(buffer)
   const privateDir = path.join(root, 'private')
   const assetsDir = path.join(privateDir, 'assets')
   await ensureFolder(privateDir)
@@ -297,11 +299,7 @@ export async function savePrivateAsset(name, buffer, { root = appRoot } = {}) {
   const temp = path.join(assetsDir, '.upload-' + process.pid + '-' + Date.now() + '-' + name)
   await writeFile(temp, buffer)
   await rename(temp, target)
-  const result = { ok: true, file: name, size: buffer.length, url: '/assets/' + encodeURIComponent(name) }
-  if (ext === '.dxf') {
-    result.dxf = parseDxf(buffer.toString('utf8'))
-  }
-  return result
+  return { ok: true, file: name, size: buffer.length, url: '/assets/' + encodeURIComponent(name), ...(dxf && { dxf }) }
 }
 
 // 正在运行的项目窗口，按文件夹登记。同一位客户重复打开时用同一个。

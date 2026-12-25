@@ -37,7 +37,7 @@ npm start
 | --- | --- |
 | 平面 | 看尺寸、面积、门窗和关联图纸，也可以测距 |
 | 3D 灰模、3D 实景 | 点房间进入，拖动环视，滚轮缩放，按 Esc 回到全屋 |
-| 编辑 | 上传 PNG、JPG、PDF 或 DXF 底图，标定比例后描出房间，再加门窗 |
+| 编辑 | 上传 DXF 图纸，自动读出房间、门窗和洞口，按提示核对。PNG、JPG、PDF 作底图，标定比例后描出房间，再加门窗 |
 | 换材 | 更换地面、墙面和木饰面，或整套切换风格 |
 | 家具 | 摆放家具和设备，选用以前用过的模型，导入 GLB 模型 |
 | 照片级 | 重新计算漫游用的光照，设计改动后会提示哪些楼层需要更新 |
@@ -152,7 +152,7 @@ Antigravity、Cursor 与 Claude Desktop 使用 JSON 配置，文件位置见[架
 - 渲染机位与环境光：`rc_blender_and_render` 的 `list_cameras`、`add_camera`、`update_camera`、`delete_camera`、`set_environment`。
 - 住宅条文与结构消防复核资料：`rc_batch_geometry` 的 `set_building`。
 - 导入本机模型、图片、HDR、DXF：`rc_edit_furniture` 的 `import_asset`。
-- 识图与尺寸核验：`rc_floorplan`。识图上传户型图到云端视觉模型，需 `allowCloudAI`。
+- 读 CAD 图、识图与尺寸核验：`rc_floorplan`。`import_dxf` 在本机读 DXF，连门窗一起读出，返回要核对的 `review`。识图上传户型图到云端视觉模型，需 `allowCloudAI`。
 - AI 写实精修：`rc_blender_and_render` 的 `enhance`，需 `confirmCloud`。可附最多 3 张风格参考图（`referenceAssets`），默认按参考图识别材质、配色与光线，只学风格不改布局；查看器的精修面板同样支持多张参考图。
 - 客户档案：`rc_clients` 新建、查看和归档客户，`list` 汇总链接台账与到期提醒。每位客户一个独立项目，有客户后其他工具须用 `client` 写明在哪个项目里执行。
 - 客户链接：`rc_share_link` 打包、本机预览、上传、更新、延期、撤销和清理只读链接，用 `review` 查看客户的验收结果和意见。`publish`、`extend`、`revoke` 与 `clean` 会改变线上内容，需 `confirmOnline`。完整做法见[云端烘焙与客户链接](skills/cloud-delivery/SKILL.md)，`guide` 返回同一份内容。

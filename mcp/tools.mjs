@@ -755,12 +755,13 @@ export function createTools(store) {
         store.writable()
         if (!path.isAbsolute(sourcePath)) throw Error('sourcePath 须为绝对路径。')
         const ext = path.extname(sourcePath).toLowerCase()
+        if (ext === '.dwg') throw Error('读不了 DWG。请在 CAD 软件里另存为 DXF（ASCII 格式）再导入。')
         if (!/^\.(?:png|jpe?g|webp|pdf|dxf|glb|gltf|hdr|exr)$/.test(ext)) throw Error('仅支持 GLB、GLTF、PNG、JPG、WebP、HDR、EXR、DXF、PDF。')
         const info = await lstat(sourcePath).catch(() => null)
         if (!info?.isFile()) throw Error('找不到该文件，或路径不是普通文件。')
         const base = (assetName || path.basename(sourcePath, ext)).toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^[-_]+/, '').slice(0, 90) || 'asset'
         const saved = await savePrivateAsset(base + ext, await readFile(sourcePath), { root: store.root })
-        return { file: saved.file, size: saved.size, ...(saved.dxf ? { dxf: { entities: saved.dxf.entities?.length ?? undefined } } : {}) }
+        return { file: saved.file, size: saved.size, ...(saved.dxf ? { dxf: { rooms: saved.dxf.rooms.length, plans: saved.dxf.plans.length } } : {}) }
       } },
       unpack_defaults: { about: '把默认软装拆为独立家具。', need: ['room'], run: args => edit(args, p => {
         const room = findRoom(p, args.room)

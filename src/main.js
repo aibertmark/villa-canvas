@@ -616,7 +616,11 @@ function start({ project: initial, source, readOnly, revision, client }) {
   const editor = createEditor({
     getProject: () => project,
     getRoom: () => room,
-    setRoom: id => { room = id || null },
+    setRoom: id => {
+      room = id || null
+      const picked = room && project.rooms.find(r => r.id === room)
+      if (picked) level = roomLevel(picked)
+    },
     getLevel: () => level ?? distinctLevels()[0] ?? 1,
     onMutate({ rebuildScene = false } = {}) {
       syncRoomCatalog()
