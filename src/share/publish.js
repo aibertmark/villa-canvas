@@ -2,7 +2,7 @@
 // 登录和密钥都由这两个工具自己保管，这里不读取。
 import { execFile } from 'node:child_process'
 import { realpathSync } from 'node:fs'
-import { readFile, rm } from 'node:fs/promises'
+import { access, readFile, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { pool } from '../render/photo-cloud.js'
@@ -19,18 +19,22 @@ const checked = (id, bucket) => {
 }
 
 /** share.json 最后上传：文件没传完时，新链接打不开，更新中的链接仍是旧画面。更新完再删旧文件。 */
-export async function pushShare(root, id, bucket) {
+export async function pushShare(root, id, bucket, say = () => {}) {
   const to = checked(id, bucket), from = path.join(root, 'private', 'share', id)
   const { expires, files } = JSON.parse(await readFile(path.join(from, 'share.json'), 'utf8'))
   if (!(Date.parse(expires) > Date.now())) throw Error('这个分享包已到期，请重新打包。')
+  await Promise.all(Object.keys(files).map(f => access(path.join(from, f)))).catch(() => { throw Error('本机这个分享包的文件不全，请用原编号重新打包后再上传。') })
   const direct = viaWrangler(to), last = ['index.html', 'share.json'], old = path.join(from, 'stale.json')
   const stale = JSON.parse(await readFile(old, 'utf8').catch(() => '[]'))
   if (direct) {
-    const send = name => () => wrangler('put', `${direct}/${name}`, '--file', path.join(from, name))
+    let sent = 0
+    const total = new Set([...Object.keys(files), 'share.json']).size
+    const send = name => async () => { await wrangler('put', `${direct}/${name}`, '--file', path.join(from, name)); say(`已上传 ${++sent} / ${total}`) }
     await pool(Object.keys(files).filter(f => !last.includes(f)).map(send), 4, 4)
     for (const name of last) if (name === 'share.json' || name in files) await send(name)()
     await pool(stale.map(name => () => wrangler('delete', `${direct}/${name}`)), 4, 4)
   } else {
+    say('正在上传')
     const skip = [...last, 'stale.json'].flatMap(f => ['--exclude', '/' + f])
     await rclone('copy', from, to, ...skip, '--transfers', '8', '--s3-no-check-bucket')
     await rclone('check', from, to, ...skip, '--one-way')
@@ -46,8 +50,12 @@ export async function revokeShare(root, id, bucket) {
   if (direct) {
     await wrangler('delete', `${direct}/share.json`)
     // wrangler 不能列出文件，按本机那份清单删除。
-    const { files } = JSON.parse(await readFile(path.join(root, 'private', 'share', id, 'share.json'), 'utf8').catch(() => { throw Error('链接已失效。本机没有这个分享包，桶里的其余文件请到 Cloudflare 后台删除。') }))
-    return pool(Object.keys(files).map(name => () => wrangler('delete', `${direct}/${name}`)), 4, 4)
+    const from = path.join(root, 'private', 'share', id)
+    const { files } = JSON.parse(await readFile(path.join(from, 'share.json'), 'utf8').catch(() => { throw Error('链接已失效。本机没有这个分享包，桶里的其余文件请到 Cloudflare 后台删除。') }))
+    // 重新打包后还没上传就撤销时，线上仍是旧文件，它们记在 stale.json 里。
+    const stale = JSON.parse(await readFile(path.join(from, 'stale.json'), 'utf8').catch(() => '[]'))
+    await pool([...new Set([...Object.keys(files), ...stale])].map(name => () => wrangler('delete', `${direct}/${name}`)), 4, 4)
+    return rm(path.join(from, 'stale.json'), { force: true })
   }
   await rclone('deletefile', at + '/share.json')
   await rclone('purge', at)

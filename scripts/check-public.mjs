@@ -13,7 +13,7 @@ const PUBLISHED = {
   cloud: 'Dockerfile.runpod colab_drive_runner.py colab_render_worker.py drive_walk.py modal_blender.py photo_worker.py runpod_handler.py walk_worker.py',
   docs: 'ARCHITECTURE.md BLENDER_MCP.md CLOUD_RENDER.md DATA.md',
   example: 'project.json tour.json',
-  mcp: 'describe.mjs interaction.mjs library.mjs server.mjs store.mjs tools.mjs',
+  mcp: 'describe.mjs interaction.mjs library.mjs server.mjs share.mjs store.mjs tools.mjs',
   scripts: 'check-public.mjs narrate.mjs',
   server: 'files.mjs web.mjs',
   'skills/photoreal': 'SKILL.md',
@@ -25,7 +25,7 @@ const PUBLISHED = {
     swatches.js validate.js view.js vision.js visual.js walk.js`,
   'src/render': `asset-qa.js cloud-walk.js colab-cli.js colab-drive.js config.js drive.js enhance.js flow.js local-metal.js
     manager.js modal.js photo-cloud.js photo-jobs.js runpod.js walk-jobs.js`,
-  'src/share': 'compact.js encode.js index.html pack.js page.css page.js preview.js publish.js worker.js wrangler.toml',
+  'src/share': 'compact.js encode.js index.html jobs.js pack.js page.css page.js preview.js publish.js worker.js wrangler.toml',
   tests: `ai-plan.test.mjs cad.test.mjs calibrate.test.mjs ceiling.test.mjs design.test.mjs detail.test.mjs
     drive-auth.test.mjs drive.test.mjs dxf.test.mjs enhance.test.mjs entry.test.mjs facade-light.test.mjs
     facade.test.mjs field-fill.test.mjs hd-flow.test.mjs interaction.test.mjs mcp.test.mjs mep.test.mjs

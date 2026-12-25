@@ -1,6 +1,7 @@
 import { interactionTools } from './interaction.mjs'
 import { photoStatus, startPhoto, stopPhoto } from '../src/render/photo-jobs.js'
 import { libraryTools } from './library.mjs'
+import { shareTools } from './share.mjs'
 import { validateProject } from '../src/validate.js'
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
@@ -1215,6 +1216,7 @@ export function createTools(store) {
 
   interactionTools(store,{define,edit,common,readOnlyHint,itemOf})
   libraryTools(store, { define, edit })
+  shareTools(store, { define })
   return tools
 }
 
