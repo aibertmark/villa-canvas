@@ -2,7 +2,7 @@
 // 登录和密钥都由这两个工具自己保管，这里不读取。
 import { execFile } from 'node:child_process'
 import { realpathSync } from 'node:fs'
-import { access, readFile, rm } from 'node:fs/promises'
+import { access, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { pool } from '../render/photo-cloud.js'
@@ -51,11 +51,19 @@ export async function putCard(id, bucket, file) {
   else await rclone('copyto', file, `${to}/share.json`, '--s3-no-check-bucket')
 }
 
-/** 先删 share.json 让链接立即失效，再清理其余文件。本机的分享包保留。 */
+/**
+ * 先让链接立即失效，再清理其余文件。本机的分享包保留。
+ * 没有验收的链接直接删 share.json。有验收的换成一份只剩取记录钥匙摘要的空清单，之后仍能取回验收记录。
+ */
 export async function revokeShare(root, id, bucket) {
-  const at = checked(id, bucket), direct = viaWrangler(at)
+  const at = checked(id, bucket), direct = viaWrangler(at), stub = path.join(root, 'private', 'share', `.closed-${id}.json`)
+  const { review } = JSON.parse(await readFile(path.join(root, 'private', 'share', id, 'share.json'), 'utf8').catch(() => '{}'))
+  if (review) {
+    await writeFile(stub, JSON.stringify({ version: 1, expires: new Date(0).toISOString(), files: {}, review: { version: review.version, reader: review.reader } }))
+    try { await putCard(id, bucket, stub) } finally { await rm(stub, { force: true }) }
+  }
   if (direct) {
-    await wrangler('delete', `${direct}/share.json`)
+    if (!review) await wrangler('delete', `${direct}/share.json`)
     // wrangler 不能列出文件，按本机那份清单删除。
     const from = path.join(root, 'private', 'share', id)
     const { files } = JSON.parse(await readFile(path.join(from, 'share.json'), 'utf8').catch(() => { throw Error('链接已失效。本机没有这个分享包，桶里的其余文件请到 Cloudflare 后台删除。') }))
@@ -66,6 +74,7 @@ export async function revokeShare(root, id, bucket) {
   }
   // 上次删到一半时，再执行一次要能接着删完。
   const missing = e => { if (!/not found|doesn't exist/i.test(e.message)) throw e }
+  if (review) return void await rclone('delete', at, '--exclude', '/share.json').catch(missing)
   await rclone('deletefile', at + '/share.json').catch(missing)
   await rclone('purge', at).catch(missing)
 }

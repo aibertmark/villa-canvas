@@ -1640,7 +1640,8 @@ export function createScene(host, project, {
     const level=host.level,open=active?smoothstep(travel,.6,.98):0
     const cuts=open===1?[]:rooms.filter(r=>r.level===level).map(r=>{
       const box=[r.bounds.x,r.bounds.z,r.bounds.maxX,r.bounds.maxZ],h=r.data.height
-      if(['courtyard','terrace'].includes(r.data.kind)) return {box,sill:r.elev+h+.6,top:r.elev+h+.6}
+      // Above a terrace the cut stays under the eaves of the roof next to it, or a piece of that roof is left hanging.
+      if(['courtyard','terrace'].includes(r.data.kind)) {const cut=r.elev+Math.min(h+.6,2.82);return {box,sill:cut,top:cut}}
       // Facade walls stand outside the room but are cut with it.
       return {box,wall:.4,sill:r.elev+lerp(Math.min(.72,h*.38),h+.6,open),top:r.elev+h+lerp(-(r.data.ceiling?.drop||0)-.1,.6,open)}
     })

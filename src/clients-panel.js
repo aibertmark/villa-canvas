@@ -1,11 +1,27 @@
 // 「客户」面板：客户档案、全部链接的台账、到期提醒。
 const STAGE = { active: '进行中', delivered: '已交付', archived: '已归档' }
 const STATE = { live: '线上可打开', update_ready: '有新版未上传', packed: '只在本机', expired: '已到期', revoked: '已撤销', cleaned: '已清理', missing: '本机文件缺失', unknown: '没有上传记录' }
-const DOING = { pack: '打包', push: '上传', extend: '延期', revoke: '撤销', clean: '清理' }
+const DOING = { pack: '打包', push: '上传', extend: '延期', revoke: '撤销', clean: '清理', sync: '取回验收记录' }
+const REVIEW = { waiting: '客户还没有同意约定', reviewing: '客户已同意，等待验收', changes: '客户提了修改意见', accepted: '客户已验收通过', auto: '到期自动通过', stopped: '验收期没走完链接就停了，不算通过' }
+const NEWS = { agree: '同意了约定', accept: '验收通过', feedback: '提了修改意见' }
+const exact = iso => new Date(iso).toLocaleString('zh-CN', { hour12: false })
 const day = iso => new Date(iso).toLocaleDateString('zh-CN', { year: 'numeric', month: 'numeric', day: 'numeric' })
 
-export function clientsPanel({ el, button, notify, dialog, body, badge }) {
-  let data = null, busy = false, timer = 0, waiting = new Set(), asking = null
+/** 验收记录整理成可以直接阅读和打印的文字。 */
+export function evidenceText(e) {
+  const lines = ['客户验收记录', '', `方案：${e.title}`, `链接编号：${e.link}`, `访问网址：${e.site || ''}`, `取回时间：${e.synced ? exact(e.synced) : ''}`]
+  for (const r of [e.result, ...e.result.earlier]) lines.push('', `版本 ${r.version}`, `上传时间：${exact(r.pushed)}`, `结果：${REVIEW[r.state]}${r.at ? '，' + exact(r.at) : ''}`, ...(r.deadline ? [`验收期：${exact(r.start)} 至 ${exact(r.deadline)}`] : []))
+  lines.push('', '原始记录（时间与 IP 由访问程序记录，设备信息由客户浏览器提供）')
+  for (const { key, event: v } of e.records) {
+    lines.push('', `${exact(v.time)}  ${NEWS[v.type] || v.type}`, `  记录编号：${key}`, `  姓名：${v.name || '未填写'}`, `  IP：${v.ip}　${v.place} ${v.network}`, `  浏览器：${v.ua}`, `  设备：${Object.values(v.device).filter(Boolean).join('；')}`, `  设备标识：${v.fingerprint}`)
+    if (v.text) lines.push(`  位置：${v.roomName || ''}`, `  意见：${v.text}`)
+    if (v.terms) lines.push('  当时显示的约定：', ...v.terms.map((t, i) => `    ${i + 1}. ${t}`))
+  }
+  return lines.join('\n') + '\n'
+}
+
+export function clientsPanel({ el, button, notify, dialog, body, badge, saveText }) {
+  let data = null, busy = false, timer = 0, waiting = new Set(), asking = null, manual = false, tried = 0
   const call = async (method, input) => {
     const res = await fetch('/api/clients', { method, ...(input && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) }) })
     const answer = await res.json().catch(() => ({}))
@@ -18,6 +34,14 @@ export function clientsPanel({ el, button, notify, dialog, body, badge }) {
     data = await call('GET')
     for (const j of data.jobs) if (waiting.has(j.job) && j.state !== 'running') {
       waiting.delete(j.job)
+      if (j.action === 'sync') {
+        // 自动取回时没有新消息就不打扰。
+        const news = j.result?.news || []
+        if (news.length) notify('客户有新动态：' + news.slice(-3).map(n => `「${n.title}」${NEWS[n.type]}`).join('，'), true)
+        else if (manual) notify(j.state === 'done' && !j.result.failed.length ? '没有新的验收记录。' : '验收记录没有取回：' + (j.error || j.result.failed[0].error), j.state !== 'done')
+        manual = false
+        continue
+      }
       notify(j.state === 'done' ? (DOING[j.action] || '任务') + '完成。' + (j.result?.checked || '') : (DOING[j.action] || '任务') + '没有完成：' + (j.error || '请重试。'), j.state !== 'done')
     }
     badge.textContent = data.reminders.length || ''
@@ -35,6 +59,41 @@ export function clientsPanel({ el, button, notify, dialog, body, badge }) {
       asking = null
       return answer
     } catch (e) { notify(e.message, true) } finally { busy = false; await refresh().catch(e => notify(e.message, true)) }
+  }
+
+  /** 打开面板时顺便取回新的验收记录，五分钟内不重复。 */
+  async function sync(force) {
+    if (!data || !force && Date.now() - tried < 3e5) return
+    const wanted = [...new Set(data.links.filter(l => l.review && ['live', 'update_ready', 'expired'].includes(l.state)).map(l => l.client))]
+    if (!wanted.length) return
+    tried = Date.now()
+    manual = force
+    for (const client of wanted) await call('POST', { action: 'sync', client }).then(a => waiting.add(a.job.job), e => { if (force) notify(e.message, true) })
+    await refresh()
+  }
+  async function keep(link) {
+    try {
+      const all = await call('POST', { action: 'evidence', client: link.client, id: link.id })
+      saveText(`验收记录-${link.title || link.id}.txt`, evidenceText(all), 'text/plain;charset=utf-8')
+    } catch (e) { notify(e.message, true) }
+  }
+
+  function reviewBox(link) {
+    const r = link.review, box = el('div', '', 'client-review'), row = el('div', '', 'save-bar-acts')
+    const more = r.state === 'reviewing' ? `，到 ${exact(r.deadline)} 自动通过` : ['accepted', 'auto'].includes(r.state) ? `，${exact(r.at)}${r.name ? '，' + r.name : ''}` : ''
+    box.dataset.state = r.state
+    box.append(el('strong', '验收：' + REVIEW[r.state] + more))
+    const said = [...r.feedback, ...r.earlier.flatMap(e => e.feedback.map(f => ({ ...f, old: true })))]
+    for (const f of said) {
+      const one = el('blockquote')
+      one.append(el('p', f.text), el('small', [f.old && '上一版', f.roomName, f.name, exact(f.time)].filter(Boolean).join(' · ')))
+      box.append(one)
+    }
+    row.append(press('更新', () => sync(true)))
+    if (r.state !== 'waiting' || said.length) row.append(press('保存验收记录', () => keep(link)))
+    row.append(el('small', r.synced ? '取回于 ' + exact(r.synced) : '还没有取回过'))
+    box.append(row)
+    return box
   }
 
   const field = (label, input) => { const box = el('label', '', 'client-field'); box.append(el('span', label), input); return box }
@@ -68,6 +127,7 @@ export function clientsPanel({ el, button, notify, dialog, body, badge }) {
     if (['live', 'update_ready'].includes(link.state)) ask('撤销', 'revoke')
     if (link.canClean) ask('清理', 'clean')
     row.append(text, acts)
+    if (link.review) row.append(reviewBox(link))
     if (asking?.id === link.id) row.append(confirmBox(link))
     return row
   }
@@ -92,7 +152,7 @@ export function clientsPanel({ el, button, notify, dialog, body, badge }) {
       head.append(open)
     }
     box.append(head)
-    if (running) box.append(el('p', `正在${DOING[running.action] || '处理'}：${running.step}`))
+    if (running) box.append(el('p', running.action === 'sync' ? '正在取回验收记录…' : `正在${DOING[running.action] || '处理'}：${running.step}`))
     for (const l of links) box.append(linkRow(l))
     return box
   }
@@ -128,11 +188,12 @@ export function clientsPanel({ el, button, notify, dialog, body, badge }) {
   }
 
   return {
-    open() { asking = null; dialog.showModal(); draw(); refresh().catch(e => body.replaceChildren(el('p', e.message))) },
+    open() { asking = null; dialog.showModal(); draw(); refresh().then(() => sync(false)).catch(e => body.replaceChildren(el('p', e.message))) },
     /** 打开页面时查一次，有事才提示。 */
     async remind() {
       const { reminders } = await refresh()
       if (reminders.length) notify(`有 ${reminders.length} 条客户链接需要处理，请点「客户」查看。`)
+      await sync(false)
     }
   }
 }

@@ -3693,7 +3693,7 @@ function start({ project: initial, source, readOnly, revision, client }) {
   if (client) document.title = client.name + ' · ' + document.title
   $('#clients').hidden = readOnly
   if (!readOnly) {
-    const clients = clientsPanel({ el, button, notify, dialog: $('#clients-dialog'), body: $('#clients-body'), badge: $('#clients-badge') })
+    const clients = clientsPanel({ el, button, notify, dialog: $('#clients-dialog'), body: $('#clients-body'), badge: $('#clients-badge'), saveText })
     $('#clients').onclick = clients.open
     $('#clients-close').onclick = () => $('#clients-dialog').close()
     clients.remind().catch(() => {})

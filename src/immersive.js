@@ -112,6 +112,8 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
   const voice=narrator({clips:p.share?null:narrationClips(),player:new Audio()})
   const camera=new T.PerspectiveCamera(70,1,.035,500),rig=new T.Group()
   rig.add(camera);scene.add(rig)
+  // 客户提意见时，页面用它取得所在房间和视角。
+  modal.where=()=>pos&&{room:room.id,name:room.name,view:[pos[0],pos[1],yaw,pitch].map(v=>+v.toFixed(2))}
   const parent=canvas.parentNode
   const keys=new Set(),sticks=[[0,0],[0,0]]
   let noticeUntil=0,near,prev=performance.now(),stepTravel=0,lastMap=0

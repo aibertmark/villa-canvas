@@ -11,7 +11,7 @@ import { HOST, contentType, fromThisPage, isRead, programFiles, securityHeaders 
 import { buildBlenderScene, exportBlenderGlb, getBlenderStatus, openInBlender } from './src/blender.js'
 import { photoStatus, startPhoto, stopPhoto } from './src/render/photo-jobs.js'
 import { clientOf, clientRoot, createClient, hubOf, listClients, updateClient, OWN } from './src/clients.js'
-import { ledger, startShare } from './src/share/jobs.js'
+import { evidence, ledger, startShare } from './src/share/jobs.js'
 import { generateBoqCsv, generateCadDxf, generateCadSvg } from './src/cad.js'
 import { calibrateProjectDimensions } from './src/calibrate.js'
 import { parseDxf } from './src/dxf.js'
@@ -430,8 +430,10 @@ export async function createViewer({ root = appRoot, example = false, driveId, d
         const input = JSON.parse((await readBuffer(req, 8192)).toString('utf8')) || {}
         if (req.method === 'PUT') return reply(200, await updateClient(root, input.id, input))
         if (input.action === 'create') return reply(201, await createClient(root, { name: input.name, note: input.note }))
-        if (!['extend', 'revoke', 'clean'].includes(input.action)) return reply(400, { error: '没有这个操作。' })
+        if (!['extend', 'revoke', 'clean', 'sync', 'evidence'].includes(input.action)) return reply(400, { error: '没有这个操作。' })
         const target = await clientRoot(root, input.client)
+        if (input.action === 'evidence') return reply(200, await evidence(target, input.id))
+        if (input.action === 'sync') return reply(202, { job: await startShare(target, 'sync', {}) })
         return reply(202, { job: await startShare(target, input.action, input.action === 'clean' ? { ids: [String(input.id)] } : { id: String(input.id), ...(input.action === 'extend' && { days: input.days }) }) })
       } catch (err) { return reply(err.status || 400, { error: err.message || '操作失败。' }) }
     }
