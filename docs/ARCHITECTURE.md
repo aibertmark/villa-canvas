@@ -41,6 +41,7 @@ flowchart TB
 **界面**
 
 - `src/main.js` 保存当前楼层、房间、工具、昼夜和 A/B 方案，任何变化都重新调用一次 `render()`。
+- `src/clients.js` 管理客户文件夹 `private/clients/<编号>/`。每个文件夹就是一个项目根目录，网页、MCP、烘焙和分享都按同样的结构读写。`hubOf` 找到主项目，账号类设置只存在那里。`src/clients-panel.js` 是对应的界面，`server.mjs` 为每位客户另开一个本机端口。
 - `src/panels.js` 是侧栏里可独立绘制的部分，`src/dom.js` 是创建按钮等元素的小工具。
 - `src/plan.js` 用 SVG 画平面，元素由 `src/svg.js` 创建。
 
@@ -124,6 +125,7 @@ A、B 两个方案是两份完整的项目数据，保存时非当前方案放�
 | `rc_export_cad` | DXF、SVG、CSV，写入 `private/exports/` |
 | `rc_blender_and_render` | Blender 建模、GLB 导出与渲染任务 |
 | `rc_manage_snapshots` | 方案库、撤销与历史备份恢复 |
+| `rc_clients` | 客户档案、链接台账和到期提醒。`mcp/clients.mjs` 还给其他工具加上 `client` 参数，有客户档案而没写明时拒绝执行。 |
 | `rc_share_link` | 客户只读链接的打包、预览、上传、更新与撤销。任务由 `src/share/jobs.js` 在独立进程里执行（公用部分在 `src/render/background.js`，云端烘焙 `photo-cloud-jobs.js` 也用它），目的地、链接记录和进度存在 `private/share/` |
 
 只读资源有 `villa-canvas://project`、`villa-canvas://summary`、`villa-canvas://rooms/{id}`、`villa-canvas://docs/data`、`villa-canvas://docs/architecture`、`villa-canvas://docs/cloud`、`villa-canvas://docs/photoreal` 和 `villa-canvas://docs/cloud-delivery`。

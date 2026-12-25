@@ -1,7 +1,7 @@
 // 客户链接：把照片级楼层打成只读网页，上传后发给客户。改变线上内容的动作必须由调用方显式确认，且须先征得用户同意。
 import { readFile } from 'node:fs/promises'
 import { z } from 'zod'
-import { checkShare, planPack, planPush, planRevoke, previewShare, setupShare, shareJob, shareStatus, startShare } from '../src/share/jobs.js'
+import { checkShare, planClean, planExtend, planPack, planPush, planRevoke, previewShare, setupShare, shareJob, shareStatus, startShare } from '../src/share/jobs.js'
 
 export function shareTools(store, { define }) {
   const root = () => { store.writable(); return store.root }
@@ -12,13 +12,14 @@ export function shareTools(store, { define }) {
     shape: {
       zones: z.array(z.string().regex(/^[a-z0-9]{1,16}$/)).min(1).max(12).describe('要分享的照片级楼层 ID，见 status 的 zones').optional(),
       title: z.string().min(1).max(60).describe('客户看到的标题，默认“设计方案”').optional(),
-      days: z.number().int().min(1).max(365).describe('有效天数，新链接默认 14。更新时省略则沿用原到期时间').optional(),
+      days: z.number().int().min(1).max(365).describe('有效天数，新链接默认 14。更新时省略则沿用原到期时间。extend 时为延长的天数').optional(),
+      ids: z.array(z.string().regex(/^[\w-]{22}$/)).min(1).max(50).describe('clean 要清理的分享编号。dryRun 时可省略，列出全部可清理的').optional(),
       sun: z.boolean().describe('让客户拖动时刻看日照。不能压缩，一层有数百 MB，默认 false').optional(),
       id: z.string().regex(/^[\w-]{22}$/).describe('分享编号。pack 时填写表示更新这个链接').optional(),
       bucket: z.string().max(130).describe('私有存储桶，wrangler:<桶名> 或 <rclone 远端>:<桶名>').optional(),
       site: z.string().max(200).describe('客户访问的域名，如 https://view.example.com').optional(),
       waitSeconds: z.number().int().min(0).max(45).describe('等待任务结束的秒数').optional(),
-      confirmOnline: z.boolean().describe('publish 与 revoke 必填。确认用户同意改变线上链接').optional(),
+      confirmOnline: z.boolean().describe('publish、extend、revoke、clean 必填。确认用户同意改变线上链接').optional(),
       dryRun: z.boolean().describe('true 时只返回将要做什么，不执行').optional()
     },
     actions: {
@@ -36,6 +37,19 @@ export function shareTools(store, { define }) {
         if (dryRun) return { dryRun: true, ...plan }
         agreed(args, '上传会让拿到链接的人看到这套设计')
         return { ...plan, job: await startShare(root(), 'push', { id }) }
+      } },
+      extend: { about: '延长线上链接的有效期，不用重新打包，网址不变。已到期但没清理的也能恢复。须先征得用户同意并传 confirmOnline=true。', need: ['id', 'days'], may: ['confirmOnline', 'dryRun'], run: async ({ id, days, dryRun, ...args }) => {
+        const plan = await planExtend(root(), { id, days })
+        if (dryRun) return { dryRun: true, ...plan }
+        agreed(args, '延期会让拿到链接的人继续看到这套设计')
+        return { ...plan, job: await startShare(root(), 'extend', { id, days }) }
+      } },
+      clean: { about: '清理已到期或已撤销的链接，删掉线上文件和本机分享包，不能恢复。先 dryRun 列出，征得用户同意后传 ids 和 confirmOnline=true。', may: ['ids', 'confirmOnline', 'dryRun'], run: async ({ ids, dryRun, ...args }) => {
+        const plan = await planClean(root(), { ids })
+        if (dryRun) return { dryRun: true, ...plan }
+        if (!ids) throw Error('请写明要清理的 ids，可先用 dryRun=true 列出。')
+        agreed(args, '清理会永久删除这些链接的文件')
+        return { ...plan, job: await startShare(root(), 'clean', { ids }) }
       } },
       revoke: { about: '撤销链接并删除线上文件，客户立即打不开。须先征得用户同意并传 confirmOnline=true。', need: ['id'], may: ['confirmOnline', 'dryRun'], run: async ({ id, dryRun, ...args }) => {
         const plan = await planRevoke(root(), id)

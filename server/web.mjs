@@ -19,7 +19,7 @@ const pageModules = `
   main dom panels scene surfaces swatches furnish furnish-kit plan svg plan-tools geometry editor dxf mep calibrate cad validate rules
   visual stair models ceiling facade facade-light lighting surface-field walk devices immersive interactions
   appliances interaction-panel studio studio-panel stage view detail detail-panel review review-panel design pano-viewer
-  photo-walk photo-packed photo-codec photo-codec-worker photo-panel render-extras sunlight sun-panel narration`.trim().split(/\s+/)
+  photo-walk photo-packed photo-codec photo-codec-worker photo-panel clients-panel render-extras sunlight sun-panel narration`.trim().split(/\s+/)
 const threeAddons = `
   geometries/RoundedBoxGeometry environments/RoomEnvironment utils/BufferGeometryUtils
   loaders/GLTFLoader loaders/HDRLoader loaders/EXRLoader libs/fflate.module math/SimplexNoise
@@ -65,6 +65,8 @@ export function fromThisPage(req) {
   const { host, origin } = req.headers
   if (host !== authority) return false
   if (origin !== undefined && origin !== '' && origin !== `http://${authority}`) return false
+  // 从一个项目窗口打开另一位客户的项目时，端口不同，浏览器会标成 same-site。只放行打开首页，接口仍然拒绝。
+  if (req.method === 'GET' && req.url === '/' && req.headers['sec-fetch-mode'] === 'navigate' && req.headers['sec-fetch-site'] === 'same-site') return true
   return !/^(?:cross|same)-site$/.test(req.headers['sec-fetch-site'] ?? '')
 }
 

@@ -7,6 +7,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { appendFile, mkdir, open, readFile, readdir, rename, rm, stat, statfs, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { findBlenderBinary } from '../blender.js'
+import { allProjects } from '../clients.js'
+import { currentJob } from './background.js'
 import { visualModel } from '../visual.js'
 
 const thisScript = import.meta.filename
@@ -69,6 +71,14 @@ async function jobOf(root) {
 const publicJob = job => job && { id: job.id, state: job.state, zones: job.zones, zone: job.zone, step: job.step, done: job.done, total: job.total,
   leftSeconds: job.leftSeconds, startedAt: job.startedAt, finishedAt: job.finishedAt || null, error: job.error || null }
 
+/** 一台电脑同时只烘焙一个项目，另一位客户的也算。 */
+export async function onlyBake(root) {
+  for (const p of await allProjects(root)) {
+    if (p.root === root) continue
+    if ((await jobOf(p.root))?.state === 'running' || (await currentJob(path.join(p.root, 'private', 'photo-cloud')))?.state === 'running') throw fail(`「${p.name}」正在烘焙，请等它完成后再开始。`, 409)
+  }
+}
+
 /** For the other jobs: also why a bake is impossible anywhere (`blocked`), and what each floor's picture depends on (`signs`). */
 export async function photoState(root) {
   const { dir, house, reference, project } = await setup(root)
@@ -98,6 +108,7 @@ export async function startPhoto(root, ids) {
   const status = await photoStatus(root)
   if (!status.ready) throw fail(status.reason)
   if (status.job?.state === 'running') throw fail('照片级画面正在更新，请等它完成或先停止。', 409)
+  await onlyBake(root)
   const wanted = ids?.length ? ids : status.zones.filter(z => z.state !== 'ready').map(z => z.id)
   if (!wanted.length) throw fail('照片级画面已经是最新的。')
   if (new Set(wanted).size !== wanted.length || wanted.some(id => !status.zones.some(z => z.id === id))) throw fail('楼层无效。')

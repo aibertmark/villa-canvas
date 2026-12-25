@@ -10,6 +10,8 @@ import {
 import { HOST, contentType, fromThisPage, isRead, programFiles, securityHeaders } from './server/web.mjs'
 import { buildBlenderScene, exportBlenderGlb, getBlenderStatus, openInBlender } from './src/blender.js'
 import { photoStatus, startPhoto, stopPhoto } from './src/render/photo-jobs.js'
+import { clientOf, clientRoot, createClient, hubOf, listClients, updateClient, OWN } from './src/clients.js'
+import { ledger, startShare } from './src/share/jobs.js'
 import { generateBoqCsv, generateCadDxf, generateCadSvg } from './src/cad.js'
 import { calibrateProjectDimensions } from './src/calibrate.js'
 import { parseDxf } from './src/dxf.js'
@@ -300,6 +302,9 @@ export async function savePrivateAsset(name, buffer, { root = appRoot } = {}) {
   return result
 }
 
+// 正在运行的项目窗口，按文件夹登记。同一位客户重复打开时用同一个。
+const windows = new Map()
+
 export async function createViewer({ root = appRoot, example = false, driveId, driveIO=storage() } = {}) {
   if(driveId)example=true
   const load=()=>driveId?driveView(driveId,driveIO):loadProject({root,example})
@@ -399,6 +404,36 @@ export async function createViewer({ root = appRoot, example = false, driveId, d
         if(req.method==='HEAD')return res.end()
         try{return await current.stream(name,res)}catch{if(!res.headersSent&&!res.destroyed)return send(502,'Drive unavailable');res.destroy();return}
       }
+    }
+    if (!example && req.method === 'GET' && url.startsWith('/client/')) {
+      try {
+        const target = await clientRoot(root, url.slice(8))
+        if (!windows.has(target)) {
+          const opening = createViewer({ root: target }).then(async child => {
+            await new Promise((resolve, reject) => child.once('error', reject).listen(0, HOST, resolve))
+            server.once('close', () => { child.close(); child.closeAllConnections() })
+            return child
+          })
+          windows.set(target, opening)
+          opening.catch(() => windows.delete(target))
+        }
+        res.writeHead(302, { Location: `http://${HOST}:${(await windows.get(target)).address().port}/` })
+        return res.end()
+      } catch (err) { return send(err.status || 500, '无法打开这位客户的项目：' + err.message) }
+    }
+    if (url === '/api/clients' && ['GET', 'POST', 'PUT'].includes(req.method)) {
+      const reply = (status, data) => send(status, JSON.stringify(data), '.json')
+      if (example) return req.method === 'GET' ? reply(200, { here: null, clients: [], links: [], jobs: [], reminders: [] }) : reply(405, { error: '示例只读。' })
+      try {
+        if (req.method === 'GET') return reply(200, { here: root === hubOf(root) ? OWN : path.basename(root), clients: await listClients(root), ...await ledger(root) })
+        if (!req.headers['content-type']?.toLowerCase().startsWith('application/json')) return reply(415, { error: '需要 JSON' })
+        const input = JSON.parse((await readBuffer(req, 8192)).toString('utf8')) || {}
+        if (req.method === 'PUT') return reply(200, await updateClient(root, input.id, input))
+        if (input.action === 'create') return reply(201, await createClient(root, { name: input.name, note: input.note }))
+        if (!['extend', 'revoke', 'clean'].includes(input.action)) return reply(400, { error: '没有这个操作。' })
+        const target = await clientRoot(root, input.client)
+        return reply(202, { job: await startShare(target, input.action, input.action === 'clean' ? { ids: [String(input.id)] } : { id: String(input.id), ...(input.action === 'extend' && { days: input.days }) }) })
+      } catch (err) { return reply(err.status || 400, { error: err.message || '操作失败。' }) }
     }
     if(!example&&req.method==='GET'&&url.startsWith('/drive/')){
       try{
@@ -961,8 +996,9 @@ export async function createViewer({ root = appRoot, example = false, driveId, d
         if (example) res.setHeader('X-Room-Read-Only','1')
       try {
         current = await load()
+        const client = example ? null : await clientOf(root)
         res.setHeader('X-Room-Revision', current.revision)
-        return send(200, JSON.stringify({ project: current.project, source: current.source }), '.json')
+        return send(200, JSON.stringify({ project: current.project, source: current.source, ...(client && { client }) }), '.json')
       } catch (err) {
         return send(500, JSON.stringify({ error: err.message || '加载本地项目失败。' }), '.json')
       }
@@ -999,6 +1035,10 @@ export async function createViewer({ root = appRoot, example = false, driveId, d
     return found ? send(200, found.body, found.file) : send(404, '没有这个文件')
   })
   if (driveId) refreshIdle()
+  if (!example) {
+    server.once('listening', () => { if (!windows.has(root)) windows.set(root, Promise.resolve(server)) })
+    server.once('close', async () => { if (await windows.get(root)?.catch(() => null) === server) windows.delete(root) })
+  }
   server.once('close', () => {
     clearTimeout(idle)
     for (const child of viewers.values()) child.close()

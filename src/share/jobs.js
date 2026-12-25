@@ -2,26 +2,35 @@
 // 目的地、链接记录和进度都存在 private/share/，不含登录信息。
 import { execFile } from 'node:child_process'
 import { realpathSync } from 'node:fs'
-import { readdir, stat } from 'node:fs/promises'
+import { readdir, rename, rm, stat } from 'node:fs/promises'
 import { once } from 'node:events'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { allProjects, hubOf } from '../clients.js'
 import { currentJob, publicJob, readJson, runJob, startJob, toolEnv, waitJob, writeJson } from '../render/background.js'
 import { photoStatus } from '../render/photo-jobs.js'
 import { clientProject, packShare } from './pack.js'
 import { createPreview } from './preview.js'
-import { pushShare, revokeShare } from './publish.js'
+import { pushShare, putCard, revokeShare } from './publish.js'
 
 const home = root => path.join(root, 'private', 'share')
 const at = (root, name) => path.join(home(root), name)
 const now = () => new Date().toISOString()
 const mb = bytes => Math.round(bytes / 1e6)
 const ID = /^[\w-]{22}$/
-const linkOf = (settings, id) => settings.site ? `${settings.site}/s/${id}/` : null
+const linkOf = (place, id) => place.site ? `${place.site}/s/${id}/` : null
+const DAY = 864e5, SOON = 3
+// 目的地属于使用者的账号，所有客户共用主项目里的一份。
+const settingsOf = root => readJson(at(hubOf(root), 'settings.json'), {})
+/** 还在线上的链接一直用上传时的桶和域名，改了设置也不受影响。last 为 true 时，不在线上的也用上次的，便于收尾。 */
+async function placeOf(root, id, last = false) {
+  const [settings, records] = await Promise.all([settingsOf(root), readJson(at(root, 'links.json'), {})]), { bucket, site, pushed, revoked = '' } = records[id] || {}
+  return bucket && (last || pushed && !(revoked > pushed)) ? { bucket, site } : settings
+}
 
 /** 上传目的地与客户看到的网址。只存在本机。 */
 export async function setupShare(root, { bucket, site }) {
-  const old = await readJson(at(root, 'settings.json'), {})
+  const old = await settingsOf(root)
   if (bucket !== undefined && !/^[\w-]{1,64}:[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket)) throw Error('目的地须写成 wrangler:<桶名> 或 <rclone 远端>:<桶名>。')
   if (site !== undefined) {
     const url = URL.canParse(site) && new URL(site)
@@ -29,13 +38,20 @@ export async function setupShare(root, { bucket, site }) {
     site = url.origin
   }
   const settings = { ...old, ...(bucket && { bucket }), ...(site && { site }) }
-  await writeJson(at(root, 'settings.json'), settings)
+  if (old.bucket && (settings.bucket !== old.bucket || settings.site !== old.site)) for (const p of await allProjects(root)) {
+    const all = await readJson(at(p.root, 'links.json'), {})
+    const before = Object.values(all).filter(r => (r.pushed || r.sending) && !r.bucket)
+    if (!before.length) continue
+    for (const r of before) Object.assign(r, { bucket: old.bucket, site: old.site })
+    await writeJson(at(p.root, 'links.json'), all)
+  }
+  await writeJson(at(hubOf(root), 'settings.json'), settings)
   return settings
 }
 
 /** 上传工具是否装好并登录。不返回账户信息。 */
 export async function checkShare(root) {
-  const { bucket, site } = await readJson(at(root, 'settings.json'), {})
+  const { bucket, site } = await settingsOf(root)
   if (!bucket) return { ready: false, reason: '还没有设置目的地，请先用 setup 填写 bucket 和 site。' }
   const direct = bucket.startsWith('wrangler:'), name = direct ? 'wrangler' : 'rclone'
   const args = direct ? ['whoami'] : ['listremotes']
@@ -50,20 +66,50 @@ export async function checkShare(root) {
 
 export const shareJob = (root, seconds) => waitJob(home(root), seconds)
 
-export async function shareStatus(root) {
-  const [settings, records, manifest, photo, names] = await Promise.all([readJson(at(root, 'settings.json'), {}), readJson(at(root, 'links.json'), {}),
-    readJson(path.join(root, 'private', 'photo-walk', 'manifest.json'), { sets: [] }), photoStatus(root).catch(() => ({ zones: [] })), readdir(home(root)).catch(() => [])])
-  const links = []
-  for (const id of names.filter(n => ID.test(n))) {
-    const card = await readJson(at(root, id + '/share.json'), null)
-    if (!card) continue
-    const { title = null, zones = [], packed = '', pushed = '', revoked = '', liveExpires } = records[id] || {}
-    const online = pushed && !(revoked > pushed), ends = online ? liveExpires || card.expires : card.expires
-    const state = !records[id] ? 'unknown' : revoked > pushed && !(packed > revoked) ? 'revoked' : !(Date.parse(ends) > Date.now()) ? 'expired' : !online ? 'packed' : packed > pushed ? 'update_ready' : 'live'
-    links.push({ id, title, zones, state, url: linkOf(settings, id), expires: ends, packed: packed || null, pushed: pushed || null, revoked: revoked || null })
+/** 一个项目里的全部链接，包括已经清理、只剩记录的。 */
+async function linksOf(root) {
+  const [settings, records, names] = await Promise.all([settingsOf(root), readJson(at(root, 'links.json'), {}), readdir(home(root)).catch(() => [])])
+  const links = [], now = Date.now()
+  for (const id of new Set([...names, ...Object.keys(records)].filter(n => ID.test(n)))) {
+    const card = await readJson(at(root, id + '/share.json'), null), known = records[id]
+    const { title = null, zones = [], packed = '', pushed = '', revoked = '', cleaned = '', liveExpires } = known || {}
+    if (!card && !known) continue
+    const online = Boolean(pushed) && !(revoked > pushed), fresh = packed > pushed && packed > revoked, ends = online ? liveExpires || card?.expires : card?.expires || liveExpires
+    const over = !(Date.parse(ends) > now)
+    const state = !known ? 'unknown' : cleaned ? 'cleaned' : !card ? 'missing' : revoked > pushed && !fresh ? 'revoked' : over ? 'expired' : !online ? 'packed' : packed > pushed ? 'update_ready' : 'live'
+    const daysLeft = ['live', 'update_ready'].includes(state) ? Math.ceil((Date.parse(ends) - now) / DAY) : null
+    links.push({ id, title, zones, state, url: linkOf(known?.bucket && known.pushed ? known : settings, id), expires: ends || null, daysLeft, packed: packed || null, pushed: pushed || null, revoked: revoked || null, ...(cleaned && { cleaned }),
+      // 已到期但另有一份还没上传的新包时，不能当垃圾清掉。
+      canExtend: Boolean(card) && online && !fresh, canClean: Boolean(card) && (state === 'revoked' || state === 'expired' && !(fresh && Date.parse(card.expires) > now)) })
   }
+  return links.sort((a, b) => String(b.packed).localeCompare(String(a.packed)))
+}
+
+export async function shareStatus(root) {
+  const [settings, links, manifest, photo] = await Promise.all([settingsOf(root), linksOf(root),
+    readJson(path.join(root, 'private', 'photo-walk', 'manifest.json'), { sets: [] }), photoStatus(root).catch(() => ({ zones: [] }))])
   return { settings: { bucket: settings.bucket || null, site: settings.site || null }, links,
     zones: manifest.sets.map(s => ({ id: s.id, rooms: Object.keys(s.rooms), photo: photo.zones.find(z => z.id === s.id)?.state || 'unknown' })), job: publicJob(await currentJob(home(root))) }
+}
+
+const sizeOf = async folder => {
+  const files = (await readdir(folder, { withFileTypes: true, recursive: true }).catch(() => [])).filter(e => e.isFile())
+  return (await Promise.all(files.map(e => stat(path.join(e.parentPath, e.name)).then(s => s.size, () => 0)))).reduce((a, b) => a + b, 0)
+}
+
+/** 链接台账：主项目和所有客户的链接放在一起，并列出要处理的事。 */
+export async function ledger(root) {
+  const links = [], jobs = []
+  for (const p of await allProjects(root)) {
+    const job = publicJob(await currentJob(home(p.root)))
+    if (job) jobs.push({ client: p.id, ...job })
+    for (const link of await linksOf(p.root)) links.push({ client: p.id, clientName: p.name, ...link, ...(link.canClean && { mb: mb(await sizeOf(at(p.root, link.id))) }) })
+  }
+  const line = (l, text) => ({ client: l.client, clientName: l.clientName, id: l.id, title: l.title, text })
+  return { links, jobs, reminders: [
+    ...links.filter(l => l.daysLeft !== null && l.daysLeft <= SOON).sort((a, b) => a.daysLeft - b.daysLeft).map(l => line(l, `还有 ${l.daysLeft} 天到期，需要时请延期`)),
+    ...links.filter(l => l.canClean).map(l => line(l, (l.state === 'expired' ? '已到期' : '已撤销') + `，文件还占 ${l.mb} MB，可以清理`))
+  ] }
 }
 
 const cardOf = async (root, id) => {
@@ -88,7 +134,7 @@ export async function planPack(root, { zones, title = '设计方案', days, sun 
 }
 
 export async function planPush(root, id) {
-  const card = await cardOf(root, id), settings = await readJson(at(root, 'settings.json'), {})
+  const card = await cardOf(root, id), settings = await placeOf(root, id)
   if (!settings.bucket || !settings.site) throw Error('还没有设置目的地，请先用 setup 填写 bucket 和 site。')
   let bytes = 0
   for (const name of Object.keys(card.files)) bytes += (await stat(at(root, `${id}/${name}`)).catch(() => { throw Error('本机这个分享包的文件不全，请带上原编号 id 重新 pack 后再上传。') })).size
@@ -97,14 +143,40 @@ export async function planPush(root, id) {
 
 export async function planRevoke(root, id) {
   await cardOf(root, id)
-  const settings = await readJson(at(root, 'settings.json'), {})
+  const settings = await placeOf(root, id, true)
   if (!settings.bucket) throw Error('还没有设置目的地，请先用 setup 填写 bucket。')
   return { id, bucket: settings.bucket, url: linkOf(settings, id), note: '撤销后链接立即失效，并删除线上文件。已经下载到客户浏览器里的画面无法收回。' }
 }
 
-/** action 为 pack、push 或 revoke。立即返回，进度用 shareJob 查询。 */
+const linkIn = async (root, id) => {
+  await cardOf(root, id)
+  return (await linksOf(root)).find(l => l.id === id)
+}
+
+/** 延期从原到期时间算起；已经到期的从现在算起。 */
+export async function planExtend(root, { id, days }) {
+  if (!(Number.isInteger(days) && days > 0 && days <= 365)) throw Error('延长天数须是 1 到 365 之间的整数。')
+  const link = await linkIn(root, id)
+  if (link.state === 'update_ready' || link.state === 'expired' && !link.canExtend) throw Error('这个链接有一份还没上传的新包。请带上新的有效天数重新 pack，再 publish。')
+  if (!link.canExtend) throw Error('这个链接不在线上，不能延期。请重新打包并上传。')
+  const until = Math.max(Date.now(), Date.parse(link.expires)) + days * DAY
+  if (until > Date.now() + 365 * DAY) throw Error('到期时间不能超过一年以后。')
+  return { id, title: link.title, url: link.url, from: link.expires, expires: new Date(until).toISOString(), note: '网址和画面不变，只改到期时间。' }
+}
+
+/** 清理已到期或已撤销的链接：删掉线上文件和本机的分享包，台账里的记录留着。设计和照片级画面不动。 */
+export async function planClean(root, { ids }) {
+  const links = await linksOf(root), picked = ids?.length ? [...new Set(ids)].map(id => links.find(l => l.id === id) || (() => { throw Error('没有编号为 ' + id + ' 的链接。') })()) : links.filter(l => l.canClean)
+  const bad = picked.filter(l => !l.canClean)
+  if (bad.length) throw Error(`「${bad[0].title || bad[0].id}」还没有到期或撤销，不能清理。`)
+  if (!picked.length) throw Error('没有需要清理的链接。')
+  return { links: await Promise.all(picked.map(async l => ({ id: l.id, title: l.title, state: l.state, expires: l.expires, mb: mb(await sizeOf(at(root, l.id))) }))),
+    note: '删除后这些网址不能再恢复，要再发给客户就得重新打包，网址也会变。设计和照片级画面不受影响。' }
+}
+
+/** action 为 pack、push、extend、revoke 或 clean。立即返回，进度用 shareJob 查询。 */
 export async function startShare(root, action, input) {
-  await ({ pack: () => planPack(root, input), push: () => planPush(root, input.id), revoke: () => planRevoke(root, input.id) })[action]()
+  await ({ pack: () => planPack(root, input), push: () => planPush(root, input.id), revoke: () => planRevoke(root, input.id), extend: () => planExtend(root, input), clean: () => planClean(root, input) })[action]()
   return startJob(home(root), import.meta.filename, root, action, input)
 }
 
@@ -120,22 +192,46 @@ async function online(url, wanted) {
 }
 
 async function work(root, { action, input }, say) {
-  const settings = await readJson(at(root, 'settings.json'), {})
   const record = async (id, fields) => { const all = await readJson(at(root, 'links.json'), {}); all[id] = { ...all[id], ...fields }; await writeJson(at(root, 'links.json'), all) }
   if (action === 'pack') {
+    const settings = await settingsOf(root)
     say('正在打包和压缩')
     const { zones, title, days, sun, id: update } = input, made = await packShare(root, { zones, title, days, sun, update, say })
     await record(made.id, { title: title || '设计方案', zones, packed: now() })
-    return { id: made.id, expires: made.expires, firstMb: mb(made.first), totalMb: mb(made.bytes), url: linkOf(settings, made.id), online: false, next: '先用 preview 在本机查看，用户同意后再 publish。' }
+    return { id: made.id, expires: made.expires, firstMb: mb(made.first), totalMb: mb(made.bytes), url: linkOf(update ? await placeOf(root, update) : settings, made.id), online: false, next: '先用 preview 在本机查看，用户同意后再 publish。' }
   }
-  const { id } = input, url = linkOf(settings, id)
-  if (action === 'push') {
+  if (action === 'clean') {
+    // 执行前再核对一次，期间被延期或重新打包的不会误删。
+    const { links } = await planClean(root, input), records = await readJson(at(root, 'links.json'), {})
+    for (const [i, { id, title, mb: size }] of links.entries()) {
+      say(`正在清理 ${i + 1} / ${links.length}`)
+      const { pushed = '', sending = '', revoked = '' } = records[id] || {}, place = await placeOf(root, id, true)
+      // 上传到一半失败的也可能在桶里留有文件。
+      if ([pushed, sending].some(t => t && t > revoked)) { await revokeShare(root, id, place.bucket); await record(id, { revoked: now() }) }
+      await rm(at(root, id), { recursive: true, force: true })
+      await record(id, { cleaned: now(), title })
+      links[i] = { id, title, mb: size }
+    }
+    return { cleaned: links, mb: links.reduce((sum, l) => sum + l.mb, 0) }
+  }
+  const { id } = input, settings = await placeOf(root, id, action === 'revoke'), url = linkOf(settings, id)
+  if (action === 'extend') {
+    const { expires } = await planExtend(root, input), card = await cardOf(root, id), next = at(root, `.extend-${id}.json`)
+    say('正在延期')
+    try {
+      await writeJson(next, { ...card, expires })
+      await putCard(id, settings.bucket, next)
+      await rename(next, at(root, id + '/share.json'))
+    } finally { await rm(next, { force: true }) }
+    await record(id, { liveExpires: expires })
+  } else if (action === 'push') {
+    await record(id, { sending: now(), bucket: settings.bucket, site: settings.site })
     await pushShare(root, id, settings.bucket, say)
     await record(id, { pushed: now(), liveExpires: (await cardOf(root, id)).expires })
   } else { say('正在撤销'); await revokeShare(root, id, settings.bucket); await record(id, { revoked: now() }) }
   say('正在检查链接')
-  const ok = url && await online(url, action === 'push' ? 200 : 404)
-  return { id, url, checked: ok ? (action === 'push' ? '链接已能打开。' : '链接已失效。') : ok === false ? '链接状态与预期不符，请在浏览器里核对。' : '没能从这台电脑访问链接，请在浏览器里核对。' }
+  const ok = url && await online(url, action === 'revoke' ? 404 : 200)
+  return { id, url, ...(action === 'extend' && { expires: (await cardOf(root, id)).expires }), checked: ok ? (action === 'revoke' ? '链接已失效。' : '链接已能打开。') : ok === false ? '链接状态与预期不符，请在浏览器里核对。' : '没能从这台电脑访问链接，请在浏览器里核对。' }
 }
 
 const previews = new Map()

@@ -10,7 +10,7 @@ import { pool } from '../render/photo-cloud.js'
 const exec = promisify(execFile)
 const rclone = (...args) => exec('rclone', args, { maxBuffer: 1 << 24 }).catch(e => { throw Error('rclone 失败：' + (e.stderr || e.message).trim().split('\n').at(-1)) })
 const wrangler = (...args) => exec(process.env.WRANGLER || 'wrangler', ['r2', 'object', ...args, '--remote'], { maxBuffer: 1 << 24, env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } })
-  .catch(e => { throw Error('wrangler 失败：' + ((e.stderr || '') + (e.stdout || '') || e.message).trim().slice(-300)) })
+  .catch(e => { throw Error(e.code === 'ENOENT' ? '没有找到 wrangler。请先在终端安装：npm install -g wrangler，再运行 wrangler login。' : 'wrangler 失败：' + ((e.stderr || '') + (e.stdout || '') || e.message).trim().slice(-300)) })
 const viaWrangler = to => to.startsWith('wrangler:') && to.slice(9)
 const checked = (id, bucket) => {
   if (!/^[\w-]{22}$/.test(id || '')) throw Error('分享编号无效。')
@@ -44,6 +44,13 @@ export async function pushShare(root, id, bucket, say = () => {}) {
   await rm(old, { force: true })
 }
 
+/** 只换线上的 share.json，用来延期。画面文件不动。 */
+export async function putCard(id, bucket, file) {
+  const to = checked(id, bucket), direct = viaWrangler(to)
+  if (direct) await wrangler('put', `${direct}/share.json`, '--file', file)
+  else await rclone('copyto', file, `${to}/share.json`, '--s3-no-check-bucket')
+}
+
 /** 先删 share.json 让链接立即失效，再清理其余文件。本机的分享包保留。 */
 export async function revokeShare(root, id, bucket) {
   const at = checked(id, bucket), direct = viaWrangler(at)
@@ -57,8 +64,10 @@ export async function revokeShare(root, id, bucket) {
     await pool([...new Set([...Object.keys(files), ...stale])].map(name => () => wrangler('delete', `${direct}/${name}`)), 4, 4)
     return rm(path.join(from, 'stale.json'), { force: true })
   }
-  await rclone('deletefile', at + '/share.json')
-  await rclone('purge', at)
+  // 上次删到一半时，再执行一次要能接着删完。
+  const missing = e => { if (!/not found|doesn't exist/i.test(e.message)) throw e }
+  await rclone('deletefile', at + '/share.json').catch(missing)
+  await rclone('purge', at).catch(missing)
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
