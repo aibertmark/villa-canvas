@@ -6,10 +6,10 @@ import { readdir, rename, rm, stat } from 'node:fs/promises'
 import { once } from 'node:events'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { allProjects, hubOf } from '../clients.js'
+import { allProjects, hubOf, updateClient } from '../clients.js'
 import { currentJob, publicJob, readJson, runJob, startJob, toolEnv, waitJob, writeJson } from '../render/background.js'
 import { photoStatus } from '../render/photo-jobs.js'
-import { clientProject, packShare, reviewDaysFor, termsFor } from './pack.js'
+import { changeRevisions, clientProject, packShare, reviewDaysFor, revisionsFor, termsFor } from './pack.js'
 import { createPreview } from './preview.js'
 import { pushShare, putCard, revokeShare } from './publish.js'
 import { REVIEW_API, readName, verdict } from './review.js'
@@ -77,9 +77,11 @@ async function reviewOf(root, id, { rounds = [], reviewSynced } = {}, ends) {
     const result = verdict(round, events, Date.now(), Date.parse(round.closed || (last ? ends : '')) || Infinity), iso = t => t ? new Date(t).toISOString() : null
     const accept = events.find(e => e.type === 'accept')
     return { version: round.version, days: round.days, pushed: round.pushed, state: result.state, start: iso(result.start), deadline: iso(result.deadline), at: iso(result.at), ...(accept && { name: accept.event.name, receipt: accept.random.slice(0, 10).toUpperCase() }),
-      feedback: events.filter(e => e.type === 'feedback').map(e => ({ time: iso(e.time), name: e.event.name, room: e.event.room, roomName: e.event.roomName, text: e.event.text, ...(e.event.view && { view: e.event.view }) })) }
+      feedback: events.filter(e => e.type === 'feedback').flatMap(e => (e.event.notes || [e.event]).map(n => ({ time: iso(e.time), name: e.event.name, room: n.room, roomName: n.roomName, text: n.text, ...(n.view && { view: n.view }) }))) }
   }
-  return { ...seen(current, true), synced: reviewSynced || null, earlier: rounds.slice(0, -1).map(r => seen(r, false)).reverse() }
+  return { ...seen(current, true), synced: reviewSynced || null,
+    // 旧版链接没有次数限制。
+    ...(Number.isInteger(current.revisions) && { revisions: { limit: current.revisions, used: records.filter(r => r.event?.type === 'feedback').length } }), earlier: rounds.slice(0, -1).map(r => seen(r, false)).reverse() }
 }
 
 /** 完整的验收证据，含 IP 和设备信息。只给本机页面保存用，不经 MCP 返回。 */
@@ -104,6 +106,8 @@ async function linksOf(root) {
     const daysLeft = ['live', 'update_ready'].includes(state) ? Math.ceil((Date.parse(ends) - now) / DAY) : null
     links.push({ id, title, zones, state, url: linkOf(known?.bucket && known.pushed ? known : settings, id), expires: ends || null, daysLeft, packed: packed || null, pushed: pushed || null, revoked: revoked || null, ...(cleaned && { cleaned }), review: await reviewOf(root, id, known, known?.revoked > pushed ? known.revoked : ends),
       // 已到期但另有一份还没上传的新包时，不能当垃圾清掉。
+      // 还没上传的包可以改修改次数。
+      ...(card?.review?.content && fresh && { draftRevisions: card.review.revisions }),
       canExtend: Boolean(card) && online && !fresh, canClean: Boolean(card) && (state === 'revoked' || state === 'expired' && !(fresh && Date.parse(card.expires) > now)) })
   }
   return links.sort((a, b) => String(b.packed).localeCompare(String(a.packed)))
@@ -135,7 +139,7 @@ export async function ledger(root) {
     ...links.flatMap(l => {
       const r = l.review
       if (!r || !['live', 'update_ready', 'expired'].includes(l.state)) return []
-      if (r.state === 'changes') return line(l, `客户提了 ${r.feedback.length} 条修改意见`)
+      if (r.state === 'changes') return line(l, `客户提了 ${r.feedback.length} 条修改意见` + (r.revisions ? `，修改次数已用 ${r.revisions.used}/${r.revisions.limit}` : ''))
       if (r.state === 'stopped') return line(l, '验收期没走完链接就到期了，不能算自动通过，请延期')
       if (r.state === 'reviewing' && Date.parse(r.deadline) > Date.parse(l.expires)) return line(l, '链接会在验收期结束前到期，请先延期')
       if (r.state === 'waiting' && l.state !== 'expired' && Date.now() - Date.parse(r.pushed) > SOON * DAY) return line(l, '客户还没有同意约定，验收期没有开始，请联系客户')
@@ -152,9 +156,22 @@ const cardOf = async (root, id) => {
   return card
 }
 
+/** 修改次数记在客户档案里，下次打包继续用。 */
+const rememberRevisions = async (root, revisions) => { if (revisions !== undefined && hubOf(root) !== root) await updateClient(root, path.basename(root), { revisions }) }
+/** 上传前改这个分享包的修改次数。已经上传的版本客户已同意过，不能改，须重新打包。 */
+export async function setRevisions(root, { id, revisions }) {
+  const card = await cardOf(root, id), { pushed = '', packed = '' } = (await readJson(at(root, 'links.json'), {}))[id] || {}
+  if ((await currentJob(home(root)))?.state === 'running') throw Error('正在处理链接，请等当前任务完成。')
+  if (!(packed > pushed)) throw Error('这一版已经上传，客户看到的次数不能直接改。请重新 pack 并写明 revisions，再上传。')
+  const next = await changeRevisions(root, card, revisions)
+  if (next !== card) await writeJson(at(root, id + '/share.json'), next)
+  await rememberRevisions(root, revisions)
+  return { id, revisions: next.review.revisions, terms: next.review.terms, note: '只改了本机的分享包，上传后对客户生效。' }
+}
+
 /** 打包前先看客户会看到什么。 */
-export async function planPack(root, { zones, title = '设计方案', days, sun = false, id, reviewDays }) {
-  const before = id === undefined ? undefined : await cardOf(root, id), asks = reviewDaysFor(root, reviewDays, before)
+export async function planPack(root, { zones, title = '设计方案', days, sun = false, id, reviewDays, revisions }) {
+  const before = id === undefined ? undefined : await cardOf(root, id), asks = reviewDaysFor(root, reviewDays, before), most = await revisionsFor(root, revisions, before)
   if (days !== undefined && !(days > 0 && days <= 365)) throw Error('有效天数须在 1 到 365 之间。')
   const { zones: known } = await shareStatus(root)
   const picked = zones.map(z => known.find(k => k.id === z) || (() => { throw Error(`${z} 还没有照片级画面。可分享的楼层：${known.map(k => k.id).join('、') || '无'}。`) })())
@@ -163,7 +180,7 @@ export async function planPack(root, { zones, title = '设计方案', days, sun 
   const client = clientProject(project, new Set(picked.flatMap(z => z.rooms)), { title, sun })
   const old = picked.filter(z => z.photo !== 'ready').map(z => z.id)
   return { title, zones, clientSees: client.rooms.map(r => r.name), startRoom: client.rooms.find(r => r.id === client.share.start).name, sun,
-    review: asks ? { days: asks, terms: await termsFor(root, { title, days: asks }), note: '客户要先同意这些约定才能进入。到期没有回应记为自动通过，是否有效还取决于双方事先的约定。' } : null,
+    review: asks ? { days: asks, revisions: most, terms: await termsFor(root, { title, days: asks, revisions: most }), note: '修改次数在上传前可以改，用完后客户只能验收。客户要先同意这些约定才能进入。到期没有回应记为自动通过，是否有效还取决于双方事先的约定。' } : null,
     ...(old.length && { warning: `${old.join('、')} 的照片级画面不是最新或无法确认，客户看到的可能与当前设计不同。` }) }
 }
 
@@ -172,7 +189,7 @@ export async function planPush(root, id) {
   if (!settings.bucket || !settings.site) throw Error('还没有设置目的地，请先用 setup 填写 bucket 和 site。')
   let bytes = 0
   for (const name of Object.keys(card.files)) bytes += (await stat(at(root, `${id}/${name}`)).catch(() => { throw Error('本机这个分享包的文件不全，请带上原编号 id 重新 pack 后再上传。') })).size
-  return { id, bucket: settings.bucket, url: linkOf(settings, id), expires: card.expires, files: Object.keys(card.files).length, mb: mb(bytes), review: card.review ? { days: card.review.days } : null, note: '没有密码，拿到链接的人都能看。' + (card.review ? '客户须先同意约定，验收期从同意时开始。' : '') }
+  return { id, bucket: settings.bucket, url: linkOf(settings, id), expires: card.expires, files: Object.keys(card.files).length, mb: mb(bytes), review: card.review ? { days: card.review.days, revisions: card.review.revisions ?? null } : null, note: '没有密码，拿到链接的人都能看。' + (card.review ? '客户须先同意约定，验收期从同意时开始。' : '') }
 }
 
 export async function planRevoke(root, id) {
@@ -256,10 +273,11 @@ async function work(root, { action, input }, say) {
   if (action === 'pack') {
     const settings = await settingsOf(root)
     say('正在打包和压缩')
-    const { zones, title, days, sun, id: update, reviewDays } = input, { pushed, revoked } = (await readJson(at(root, 'links.json'), {}))[update] || {}
-    const made = await packShare(root, { zones, title, days, sun, update, say, reviewDays, renew: revoked > pushed })
+    const { zones, title, days, sun, id: update, reviewDays, revisions } = input, { pushed, revoked } = (await readJson(at(root, 'links.json'), {}))[update] || {}
+    const made = await packShare(root, { zones, title, days, sun, update, say, reviewDays, revisions, renew: revoked > pushed })
+    await rememberRevisions(root, revisions)
     await record(made.id, { title: title || '设计方案', zones, packed: now() })
-    return { id: made.id, expires: made.expires, firstMb: mb(made.first), totalMb: mb(made.bytes), url: linkOf(update ? await placeOf(root, update) : settings, made.id), reviewDays: made.reviewDays, online: false, next: '先用 preview 在本机查看，用户同意后再 publish。' }
+    return { id: made.id, expires: made.expires, firstMb: mb(made.first), totalMb: mb(made.bytes), url: linkOf(update ? await placeOf(root, update) : settings, made.id), reviewDays: made.reviewDays, revisions: made.revisions, online: false, next: '先用 preview 在本机查看，用户同意后再 publish。' }
   }
   // 停止提供某个版本时记下时间，之后不再计算它的验收期。
   // 链接早已到期的，以到期时间为准。
@@ -312,13 +330,13 @@ async function work(root, { action, input }, say) {
     if (review) {
       const api = await fetch(settings.site + '/s/', { signal: AbortSignal.timeout(15000) }).then(async r => { await r.body?.cancel(); return r.headers.get('X-Share-Api') || '' }, () => null)
       if (api === null) throw Error('没能连上线上的访问程序，无法确认它是否支持验收。请检查网络后重试。')
-      if (api !== REVIEW_API) throw Error('线上的访问程序还不支持验收，请先更新它（见说明的“更新访问程序”），或用 reviewDays: 0 重新打包成不带验收的链接。')
+      if (api !== REVIEW_API) throw Error('线上的访问程序版本太旧，不支持现在的验收规则，请先更新它（见说明的“更新访问程序”），或用 reviewDays: 0 重新打包成不带验收的链接。')
     }
     await record(id, { sending: now(), bucket: settings.bucket, site: settings.site })
     await pushShare(root, id, settings.bucket, say)
     const { rounds = [], liveExpires } = (await readJson(at(root, 'links.json'), {}))[id], last = rounds.at(-1), time = now()
     if (last && last.version !== review?.version) last.closed ??= endOf(liveExpires)
-    if (review && (last?.version !== review.version || last.closed)) rounds.push({ version: review.version, days: review.days, ...(review.from && { from: review.from }), pushed: time })
+    if (review && (last?.version !== review.version || last.closed)) rounds.push({ version: review.version, days: review.days, ...(Number.isInteger(review.revisions) && { revisions: review.revisions }), ...(review.from && { from: review.from }), pushed: time })
     await record(id, { pushed: time, liveExpires: expires, ...(rounds.length && { rounds }) })
   } else { say('正在撤销'); await revokeShare(root, id, settings.bucket); await record(id, { revoked: now() }); await closeRound(id) }
   say('正在检查链接')

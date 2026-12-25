@@ -10,9 +10,9 @@ import { cloneFiles } from '../../server/files.mjs'
 import { roomArea } from '../geometry.js'
 import { spokenName } from '../narration.js'
 import { programFiles, securityHeaders } from '../../server/web.mjs'
-import { hubOf } from '../clients.js'
+import { clientOf, hubOf } from '../clients.js'
 import { compactSet } from './compact.js'
-import { REVIEW_DAYS, TERMS, fillTerms } from './review.js'
+import { REVIEW_DAYS, REVISIONS, TERMS, fillTerms, revisionsOf } from './review.js'
 
 const repo = path.resolve(import.meta.dirname, '../..')
 const readJson = async file => JSON.parse(await readFile(file, 'utf8'))
@@ -108,22 +108,37 @@ export function reviewDaysFor(root, asked, old) {
   if (!Number.isInteger(days) || days < 0 || days > 60) throw Error('验收期限须是 0 到 60 之间的整数天，0 表示不需要验收。')
   return days
 }
+/** 客户最多可以提几次修改。没写时用客户档案里设的次数，再没有就沿用这条链接原来的，都没有就是 1 次。 */
+export async function revisionsFor(root, asked, old) {
+  return revisionsOf(asked ?? (await clientOf(root))?.revisions ?? old?.review?.revisions ?? REVISIONS)
+}
+const designDigest = (content, days, terms, revisions) => createHash('sha256').update(JSON.stringify([content, days, terms, revisions])).digest('hex')
+const versionOf = digest => new Date().toISOString().replace(/\D/g, '') + '-' + digest.slice(0, 8)
+/** 还没上传的包可以直接改修改次数，不必重新打包。约定里的次数跟着变，所以算新版本。 */
+export async function changeRevisions(root, card, revisions) {
+  const { review } = card
+  if (!review?.content) throw Error('这个分享包不带验收，或是旧版本打的包，请重新 pack。')
+  revisionsOf(revisions)
+  if (review.revisions === revisions) return card
+  const terms = await termsFor(root, { title: review.title, days: review.days, revisions }), digest = designDigest(review.content, review.days, terms, revisions)
+  return { ...card, review: { ...review, version: versionOf(digest), digest, revisions, terms } }
+}
 /** 约定的文字。主项目的 private/share/terms.txt 每行一条，可以换掉默认内容。 */
-export async function termsFor(root, { title, days }) {
+export async function termsFor(root, { title, days, revisions }) {
   const own = await readFile(path.join(hubOf(root), 'private', 'share', 'terms.txt'), 'utf8').catch(e => { if (e.code === 'ENOENT') return ''; throw e })
   const lines = own.split('\n').map(t => t.trim()).filter(Boolean)
   if (lines.length > 20 || lines.some(t => t.length > 600)) throw Error('private/share/terms.txt 最多 20 条，每条最多 600 字。')
-  return fillTerms(lines.length ? lines : TERMS, { title, days })
+  return fillTerms(lines.length ? lines : TERMS, { title, days, revisions })
 }
 
 /** update 填已有编号时更新那个链接：编号不变，没写 days 就沿用原来的到期时间。renew 为 true 时即使内容没变也要客户重新验收。 */
-export async function packShare(root, { zones, title = '设计方案', days, sun = false, say = () => {}, convert, update, reviewDays, renew = false }) {
+export async function packShare(root, { zones, title = '设计方案', days, sun = false, say = () => {}, convert, update, reviewDays, revisions, renew = false }) {
   const all = path.join(root, 'private', 'share')
   if (update !== undefined && !/^[\w-]{22}$/.test(update)) throw Error('分享编号无效。')
   const old = update && await readJson(path.join(all, update, 'share.json')).catch(() => { throw Error('本机没有这个分享包的清单，无法更新。') })
   const expires = old && days === undefined ? old.expires : new Date(Date.now() + (days ??= 14) * 864e5).toISOString()
   if (days !== undefined && !(days > 0 && days <= 365)) throw Error('有效天数须在 1 到 365 之间。')
-  const asks = reviewDaysFor(root, reviewDays, old)
+  const asks = reviewDaysFor(root, reviewDays, old), rounds = await revisionsFor(root, revisions, old)
   const photo = path.join(root, 'private', 'photo-walk')
   const [project, manifest] = await Promise.all([readJson(path.join(root, 'private', 'project.json')), readJson(path.join(photo, 'manifest.json'))])
   const sets = zones.map(z => { const s = manifest.sets.find(s => s.id === z); if (!s) throw Error(`${z} 还没有照片级画面。`); return s })
@@ -176,15 +191,15 @@ export async function packShare(root, { zones, title = '设计方案', days, sun
     const policy = securityHeaders(html)['Content-Security-Policy'].replace(/ https:\/\/[^\s;]+/g, '')
     const card = { version: 1, expires, policy, files }
     if (asks) {
-      const terms = await termsFor(root, { title, days: asks }), book = path.join(all, 'reviews', id + '.json')
+      const terms = await termsFor(root, { title, days: asks, revisions: rounds }), book = path.join(all, 'reviews', id + '.json')
       // 版本号认内容：设计、约定或期限变了，客户要重新确认；原样重新打包则不用。
-      const sum = createHash('sha256').update(JSON.stringify([asks, terms]))
+      const sum = createHash('sha256')
       for (const f of Object.keys(files).filter(f => f.startsWith(base + 'photo/') || f === base + 'project.json').sort()) sum.update(f.slice(base.length)).update(await readFile(path.join(home, f)))
-      const digest = sum.digest('hex'), same = !renew && old?.review?.digest === digest
+      const content = sum.digest('hex'), digest = designDigest(content, asks, terms, rounds), same = !renew && old?.review?.digest === digest
       const { token = randomBytes(32).toString('base64url'), ...kept } = await readJson(book).catch(e => { if (e.code === 'ENOENT') return {}; throw e })
       await mkdir(path.dirname(book), { recursive: true })
       await writeFile(book, JSON.stringify({ token, records: [], ...kept }, null, 1), { mode: 0o600 })
-      card.review = { version: same ? old.review.version : new Date().toISOString().replace(/\D/g, '') + '-' + digest.slice(0, 8), digest, title, days: asks, terms,
+      card.review = { version: same ? old.review.version : versionOf(digest), content, digest, title, days: asks, revisions: rounds, terms,
         ...(same && old.review.from && { from: old.review.from }), reader: createHash('sha256').update(token).digest('hex') }
     }
     await writeFile(path.join(home, 'share.json'), JSON.stringify(card))
@@ -196,13 +211,13 @@ export async function packShare(root, { zones, title = '设计方案', days, sun
       await rename(home, path.join(all, id))
     }
     const size = names => names.reduce((sum, n) => sum + client.share.bytes[n], 0)
-    return { id, folder: path.join(all, id), expires: card.expires, bytes: size(Object.keys(client.share.bytes)), first: size(client.share.first), reviewDays: asks }
+    return { id, folder: path.join(all, id), expires: card.expires, bytes: size(Object.keys(client.share.bytes)), first: size(client.share.first), reviewDays: asks, ...(asks && { revisions: rounds }) }
   } catch (e) { await rm(home, { recursive: true, force: true }); throw e }
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
   const [root, zones, ...flags] = process.argv.slice(2), value = name => flags.find(f => f.startsWith(`--${name}=`))?.slice(name.length + 3)
-  if (!root || !zones) { console.error('用法：npm run share:pack -- <项目目录> <楼层,楼层> [--title=名称] [--days=14] [--sun] [--review=验收天数] [--update=已有编号]'); process.exit(1) }
-  await packShare(path.resolve(root), { zones: zones.split(','), title: value('title'), days: value('days') === undefined ? undefined : Number(value('days')), update: value('update'), reviewDays: value('review') === undefined ? undefined : Number(value('review')), sun: flags.includes('--sun'), say: console.log })
+  if (!root || !zones) { console.error('用法：npm run share:pack -- <项目目录> <楼层,楼层> [--title=名称] [--days=14] [--sun] [--review=验收天数] [--revisions=修改次数] [--update=已有编号]'); process.exit(1) }
+  await packShare(path.resolve(root), { zones: zones.split(','), title: value('title'), days: value('days') === undefined ? undefined : Number(value('days')), update: value('update'), reviewDays: value('review') === undefined ? undefined : Number(value('review')), revisions: value('revisions') === undefined ? undefined : Number(value('revisions')), sun: flags.includes('--sun'), say: console.log })
     .then(r => console.log(`分享包 ${r.id}\n${r.folder}\n先载入 ${Math.round(r.first / 1e6)} MB，共 ${Math.round(r.bytes / 1e6)} MB，${r.expires.slice(0, 10)} 到期`), e => { console.error(e.message); process.exitCode = 1 })
 }
