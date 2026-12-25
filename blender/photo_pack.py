@@ -91,6 +91,15 @@ if True:
             near=any(s is not r and min(hi,s[3-ax])-max(lo,s[1-ax])>.1 and s[ax]<r[i]+sg*.15<s[ax+2] for s in FC['rooms'].values()); o.append(r[i]-sg*.05 if near else r[i]+sg*.06)
         return o
     OPEN=FC.get('open',[]); R=FC['rooms']; prb=[dict(tex=f'probe_{k}',at=q(*r[7],r[4]+1.5),box=[[0,0,0],[0,0,0]] if n in OPEN else [q(r[0],r[3],r[4]),q(r[2],r[1],r[4]+r[5])],area=[q(e[0],e[3],r[4]-.2),q(e[2],e[1],r[4]+r[5]+.2)],soft=.06) for k,(n,r) in enumerate(R.items()) for e in [edge(r)]]
+    def ev(n,r,k):      # 曝光：options.json 指定的优先，其次手工配置的，否则量房间中央的亮度（对数平均），由手工定稿的各房间归纳
+        if n in FC.get('ev',{}): return FC['ev'][n]
+        if r[6] is not None: return r[6]
+        if n in OPEN: return -.5
+        s=0
+        for x in('K','L','N00'):
+            i=load(f'{SD}probe_{k}{x}.exr')@np.float32((.2126,.7152,.0722)); w=np.cos(((np.arange(len(i))+.5)/len(i)-.5)*np.pi); s+=np.exp((np.log(np.clip(i,0,60)+1e-3).mean(1)*w).sum()/w.sum())
+        return round(float(np.clip(.45-.35*np.log2(s/.3),-.35,.7)),2)
+    R={n:[*r[:6],ev(n,r,k),*r[7:]] for k,(n,r) in enumerate(R.items())}; print('## 曝光',{n:r[6] for n,r in R.items()})
     MR=FC.get('mirror',{}); rooms={n:dict(exposure=r[6],**({'open':True} if n in OPEN else {}),**({'mirror':[r[4],MR[n]]} if n in MR else {})) for n,r in R.items()}
 H=FC.get('hall')
 if H:      # 长条大厅用两个探针，沿进深方向柔和过渡：小房间在前，大厅的两个在后

@@ -1045,7 +1045,7 @@ export function createTools(store) {
       cloud_cancel:{about:'停止派发并尝试取消在途任务。',need:['job'],run:a=>walkJobs(store)({...a,action:'cancel'})},
       cloud_resume:{about:'续跑未完成房间。',need:['job'],may:['budget','confirmCloud','dryRun'],run:a=>walkJobs(store)({...a,action:'resume'})},
       photo_guide: {about:'照片级漫游的完整做法：流程、材质与灯光思路、踩过的坑、验收标准。做照片级之前先读。',run:async()=>({guide:await readFile(new URL('../skills/photoreal/SKILL.md',import.meta.url),'utf8')})},
-      photo_status: {about:'照片级画面每个楼层是否最新，以及后台更新进度。',run:async()=>{store.writable();return photoStatus(store.root)}},
+      photo_status: {about:'照片级画面每个楼层是否最新，以及后台更新进度。auto 为 true 表示配置按户型自动生成。',run:async()=>{store.writable();return photoStatus(store.root)}},
       photo_update: {about:'在本机后台重新计算照片级画面，每层约 25–55 分钟。zones 省略时只更新过期的楼层。先 dryRun 看范围与时间。',may:['zones','dryRun'],run:async a=>{
         store.writable()
         const s=await photoStatus(store.root)

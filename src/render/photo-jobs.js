@@ -7,9 +7,10 @@ import { createHash, randomUUID } from 'node:crypto'
 import { appendFile, mkdir, open, readFile, readdir, rename, rm, stat, statfs, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { findBlenderBinary } from '../blender.js'
-import { allProjects } from '../clients.js'
+import { allProjects, hubOf } from '../clients.js'
 import { currentJob } from './background.js'
 import { visualModel } from '../visual.js'
+import { photoSetup } from './photo-setup.js'
 
 const thisScript = import.meta.filename
 const tools = path.resolve(import.meta.dirname, '../../blender')
@@ -55,13 +56,12 @@ export function changedOutline(project, reference) {
   return out
 }
 
-async function setup(root) {
-  const dir = studio(root)
-  const [house, reference, project] = await Promise.all([
-    readJson(path.join(dir, 'house.json')), readJson(path.join(dir, 'reference.json')), readJson(path.join(root, 'private', 'project.json'))])
-  return { dir, house, reference, project }
+/** One Python environment serves every client: the project's own if it has one, else the main project's. */
+async function pythonOf(root) {
+  const all = [process.env.PHOTO_PYTHON, ...[root, hubOf(root)].map(r => path.join(studio(r), '.venv', 'bin', 'python'))].filter(Boolean)
+  for (const file of all) if (await exists(file)) return file
+  return null
 }
-const pythonOf = dir => process.env.PHOTO_PYTHON || path.join(dir, '.venv', 'bin', 'python')
 
 async function jobOf(root) {
   const job = await readJson(path.join(studio(root), 'job.json'), null)
@@ -81,8 +81,11 @@ export async function onlyBake(root) {
 
 /** For the other jobs: also why a bake is impossible anywhere (`blocked`), and what each floor's picture depends on (`signs`). */
 export async function photoState(root) {
-  const { dir, house, reference, project } = await setup(root)
-  if (!house || !reference || !project) return { ready: false, reason: '这个项目还没有照片级配置。', blocked: '这个项目还没有照片级配置。', zones: [], job: null }
+  const { dir, house, reference, project, auto } = await photoSetup(root)
+  if (!house || !reference || !project) {
+    const reason = project && !auto ? '照片级配置不完整，缺少 reference.json。' : '还没有户型，先把平面图录入项目。'
+    return { ready: false, reason, blocked: reason, zones: [], job: null }
+  }
   const manifest = await readJson(path.join(output(root), 'manifest.json'), { sets: [] })
   const [job, state] = await Promise.all([jobOf(root), readJson(path.join(dir, 'state.json'), {})])
   const known = new Set(project.rooms.map(r => r.id))
@@ -93,13 +96,14 @@ export async function photoState(root) {
       minutes: Math.round(estimate(state, id) / 60) }
   })
   let reason = null
-  const outline = changedOutline(project, reference)
+  // An automatic setup follows the plan. One made by hand has to be redone by hand.
+  const outline = auto ? [] : changedOutline(project, reference)
   if (!zones.length) reason = '这个项目还没有照片级配置。'
   else if (outline.length) reason = '房间的轮廓、标高或层高改了（' + outline.map(id => project.rooms.find(r => r.id === id)?.name || id).join('、') + '），需要先重新设置照片级分区，不能直接更新。'
   // A cloud bake builds here but does not need the local Python.
   const blocked = reason
-  if (!reason && !await exists(pythonOf(dir))) reason = '缺少照片级所需的 Python 环境，安装方法见 README。'
-  return { ready: !reason, reason, blocked, signs: Object.fromEntries(zones.map(z => [z.id, zoneSignature(project, house.zones[z.id])])), zones, job: publicJob(job) }
+  if (!reason && !await pythonOf(root)) reason = '缺少照片级所需的 Python 环境，安装方法见 README。'
+  return { ready: !reason, reason, blocked, auto, signs: Object.fromEntries(zones.map(z => [z.id, zoneSignature(project, house.zones[z.id])])), zones, job: publicJob(job) }
 }
 
 export const photoStatus = async root => { const { blocked, signs, ...shown } = await photoState(root); return shown }
@@ -113,6 +117,7 @@ export async function startPhoto(root, ids) {
   if (!wanted.length) throw fail('照片级画面已经是最新的。')
   if (new Set(wanted).size !== wanted.length || wanted.some(id => !status.zones.some(z => z.id === id))) throw fail('楼层无效。')
   if (!(await findBlenderBinary()).available) throw fail('没有找到 Blender，请先安装。', 503)
+  await mkdir(studio(root), { recursive: true, mode: 0o700 })
   const free = await freeMb(studio(root))
   if (free < START_MB) throw fail('磁盘只剩 ' + (free / 1024).toFixed(1) + ' GB，至少需要 3 GB 才能更新。', 507)
   const dir = studio(root), id = randomUUID()
@@ -218,14 +223,17 @@ export async function publishZone(root, zone, from, sign, order) {
 }
 
 async function run(root, id, zoneIds) {
-  const { dir, house, project } = await setup(root)
+  const { dir, house, reference, project, auto } = await photoSetup(root)
+  await mkdir(dir, { recursive: true, mode: 0o700 })
+  // The Blender scripts and the cloud bake read these files.
+  if (auto) await Promise.all([writeJson(path.join(dir, 'house.json'), house), writeJson(path.join(dir, 'reference.json'), reference)])
   const lock = path.join(dir, 'job.lock')
   const holder = await readFile(lock, 'utf8').catch(() => '')
   if (holder && !alive(Number(holder))) await rm(lock, { force: true })
   await writeFile(lock, String(process.pid), { flag: 'wx' })
   const jobFile = path.join(dir, 'job.json'), stopFile = path.join(dir, 'stop-' + id), stateFile = path.join(dir, 'state.json')
   const state = await readJson(stateFile, {}); state.keys ??= {}; state.seconds ??= {}
-  const { binary } = await findBlenderBinary()
+  const [{ binary }, python] = await Promise.all([findBlenderBinary(), pythonOf(root)])
   const model = visualModel({ ...project, ...house.world })
   const signs = Object.fromEntries(zoneIds.map(z => [z, zoneSignature(project, house.zones[z])]))
   const stageOf = z => path.join(dir, 'out-' + z)
@@ -271,7 +279,7 @@ async function run(root, id, zoneIds) {
     const at = 'zones/' + zone + '/'
     if (kind === 'final') return blender('scene/final.blend', script, args, env)
     if (kind === 'walk') return blender(at + 'walk.blend', script, args, env)
-    if (kind === 'python') return exec(pythonOf(dir), [path.join(tools, script), ...args.map(String)], env)
+    if (kind === 'python') return exec(python, [path.join(tools, script), ...args.map(String)], env)
     // Denoise. A zone without this group has no file.
     const raw = []
     for (const name of names) if (await exists(path.join(dir, at + name + '.exr'))) raw.push(at + name + '.exr')
@@ -281,7 +289,9 @@ async function run(root, id, zoneIds) {
   }
   try {
     const common = await scripts(['photo_common.py', 'photo_zone.py'])
-    const decor = await readFile(path.join(dir, 'decor.py'), 'utf8') + await readFile(path.join(dir, 'cams.py'), 'utf8').catch(() => '')
+    // A home dressed by hand has its own decor.py. Every other home uses the shared one.
+    const own = await exists(path.join(dir, 'decor.py')), dress = own ? 'decor.py' : path.join(tools, 'photo_decor.py')
+    const decor = await readFile(path.resolve(dir, dress), 'utf8') + await readFile(path.join(dir, 'cams.py'), 'utf8').catch(() => '') + (own ? '' : JSON.stringify(house.decor || {}))
     let chain = ''
     for (const s of plan) {
       check()
@@ -304,14 +314,14 @@ async function run(root, id, zoneIds) {
             await symlink(path.join(root, 'private', 'assets'), path.join(dir, 'scene', 'assets')).catch(e => { if (e.code !== 'EEXIST') throw e })
             await blender(null, 'build_scene.py', ['--project', path.join(dir, 'scene', 'project.json'), '--output', path.join(dir, 'scene', 'base.blend')], {})
           } else {
-            await exec(binary, ['-b', 'scene/base.blend', '--factory-startup', '--python-exit-code', '1', '--python', 'decor.py'], {})
+            await exec(binary, ['-b', 'scene/base.blend', '--factory-startup', '--python-exit-code', '1', '--python', dress], {})
           }
           if (!await exists(path.join(dir, file))) throw new Error('没有生成场景文件。')
           state.seconds[name] = Math.round((Date.now() - started) / 1000)
         }
       } else if (s.id === 'publish') await publishZone(root, s.zone, stageOf(s.zone), signs[s.zone], Object.keys(house.zones))
       else {
-        const { light, label, ...config } = house.zones[s.zone], folder = path.join(dir, 'zones', s.zone)
+        const { light, label, ev, ...config } = house.zones[s.zone], folder = path.join(dir, 'zones', s.zone)
         if (s.fresh) chain = hash(dir, signs[s.zone], config, decor, common, draft)
         chain = key = hash(chain, await scripts(s.files), s.run, s.recolor ? house.recolor || [] : '', s.id === 'pack' ? light || {} : '')
         // PHOTO_ADOPT=prep,flip,far,lamp accepts earlier bakes of those steps although a script has changed since.

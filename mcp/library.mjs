@@ -1,6 +1,10 @@
 // 识图与在线素材库。涉及云端 AI 或外网下载的动作必须由调用方显式确认，且须先征得用户同意。
 import { z } from 'zod'
 import { importBlenderKitModel, importPolyHavenHdri, importPolyHavenModel, importPolyHavenTexture, searchBlenderKit, searchPolyHaven } from '../src/library.js'
+import { readFile } from 'node:fs/promises'
+import path from 'node:path'
+import { assetPath } from '../server/files.mjs'
+import { addDxfRooms, parseDxf } from '../src/dxf.js'
 import { analyzeFloorplanImage, auditFloorplanData } from '../src/vision.js'
 
 const text = (max, note) => z.string().min(1).max(max).describe(note)
@@ -11,11 +15,12 @@ const openWorld = { readOnlyHint: false, destructiveHint: false, idempotentHint:
 export function libraryTools(store, { define, edit }) {
   define('rc_floorplan', {
     title: '识图与尺寸核验', annotations: openWorld,
-    description: '把户型图交给已配置的视觉模型（Gemini 或 OpenAI 兼容）识别房间、门窗与尺寸，或核验识别结果的尺寸是否自洽。识图结果不会直接写入项目，核对后再用 rc_edit_room 等工具建模。',
+    description: 'CAD 图（DXF）在本机直接读出房间，不联网。图片户型图才需要识图：把户型图交给已配置的视觉模型（Gemini 或 OpenAI 兼容）识别房间、门窗与尺寸，或核验识别结果的尺寸是否自洽。识图结果不会直接写入项目，核对后再用 rc_edit_room 等工具建模。',
     shape: {
       file: text(100, 'private/assets 内的户型图文件名（PNG/JPG/WebP），可先用 rc_edit_furniture 的 import_asset 导入').optional(),
       data: z.record(z.string(), z.unknown()).describe('识图返回的户型数据（含 rooms 等），用于尺寸核验').optional(),
-      allowCloudAI: flag('识图必填。确认用户同意把户型图上传到已配置的云端视觉模型').optional()
+      allowCloudAI: flag('识图必填。确认用户同意把户型图上传到已配置的云端视觉模型').optional(),
+      replaceExisting: flag('清掉现有房间、家具和线路后再导入').optional(), dryRun: flag('只预演').optional()
     },
     actions: {
       analyze: { about: '上传户型图到云端视觉模型识图，返回房间、门窗与尺寸草稿。须先征得用户同意并传 allowCloudAI=true。', need: ['file', 'allowCloudAI'], run: async ({ file, allowCloudAI }) => {
@@ -23,6 +28,19 @@ export function libraryTools(store, { define, edit }) {
         store.writable()
         const { project } = await store.view()
         return analyzeFloorplanImage({ root: store.root, file, materials: project.materials })
+      } },
+      import_dxf: { about: '把 DXF 图纸里的封闭多段线变成房间，不联网。先用 import_asset 导入文件。图纸单位自动识别，房间名取自轮廓内的文字，读不出门窗。先 dryRun 核对尺寸。', need: ['file'], may: ['replaceExisting', 'dryRun'], run: async ({ file, replaceExisting = false, dryRun }) => {
+        if (!/\.dxf$/i.test(file)) throw Error('只支持 DXF。DWG 请先在 CAD 软件里另存为 DXF。')
+        const read = parseDxf(await readFile(await assetPath(path.join(store.root, 'private'), file), 'utf8'))
+        if (!read.rooms.length) throw Error('图纸里没有封闭的房间轮廓。请让对方用多段线沿房间内墙画一圈并闭合，或改用图片识图、手动描图。')
+        const saved = await edit({ dryRun }, p => {
+          if (replaceExisting !== true && p.items?.length) throw Error('项目里已有家具。确认替换整个户型请传 replaceExisting=true。')
+          const rooms = addDxfRooms(p, read.rooms, { replace: replaceExisting })
+          if (!rooms.length) throw Error('这些房间和现有房间重叠。确认替换整个户型请传 replaceExisting=true。')
+          p.floorplan = { file, pixelsPerMeter: 100, origin: [0, 0] }
+          return { rooms: rooms.map((r, i) => ({ id: r.id, name: r.name, kind: r.kind, area: read.rooms.find(c => c.contour === r.contour)?.area })) }
+        })
+        return { unit: read.unitGuess, size: read.bounds, ...saved }
       } },
       audit: { about: '本地核验识图数据：尺寸闭合、房间重叠与门窗越界。不联网。', need: ['data'], run: async ({ data }) => {
         const { project } = await store.view()

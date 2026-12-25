@@ -654,6 +654,16 @@ test('原始结构基准、机位、环境光、复核资料、导入素材与�
   await fails('rc_blender_and_render', { action: 'enhance', sourceFile: 'a.png', confirmCloud: true, referenceAssets: ['a.png', 'b.png', 'c.png', 'd.png'] }, /Too big|最多|3/)
   await fails('rc_floorplan', { action: 'analyze', file: 'floor-plan.png', allowCloudAI: false }, /allowCloudAI/)
   await fails('rc_asset_library', { action: 'download', source: 'polyhaven', assetId: 'brick_wall', confirmDownload: false }, /confirmDownload/)
+  // DXF 在本机读成房间：先预演，换掉整个户型要写明。
+  const dxf = join(root, 'plan.dxf'), pairs = (...rows) => rows.flat().join('\n')
+  await writeFile(dxf, pairs(['0', 'SECTION', '2', 'ENTITIES', '0', 'LWPOLYLINE', '8', 'A', '70', '1'], ...[[0, 0], [5000, 0], [5000, 4000], [0, 4000]].map(([x, y]) => ['10', x, '20', y]), ['0', 'TEXT', '8', 'T', '10', '2500', '20', '2000', '40', '200', '1', '主卧', '0', 'ENDSEC', '0', 'EOF']))
+  const plan = (await call('rc_edit_furniture', { action: 'import_asset', sourcePath: dxf })).file
+  await fails('rc_floorplan', { action: 'import_dxf', file: plan }, /replaceExisting=true/)
+  const seen = await call('rc_floorplan', { action: 'import_dxf', file: plan, replaceExisting: true, dryRun: true })
+  assert.equal(seen.unit, 'mm'); assert.deepEqual(seen.rooms.map(r => [r.name, r.kind, r.area]), [['主卧', 'sleep', 20]])
+  assert.ok(!(await readFile(file(root), 'utf8')).includes('dxf_1'))
+  await call('rc_floorplan', { action: 'import_dxf', file: plan, replaceExisting: true })
+  assert.deepEqual(JSON.parse(await readFile(file(root), 'utf8')).rooms.map(r => r.id), ['dxf_1'])
   // 识图结果核验在本地完成。
   const audit = await call('rc_floorplan', { action: 'audit', data: { rooms: [{ id: 'a', name: '客厅', x: 0, z: 0, width: 4, depth: 3, height: 30 }] } })
   assert.ok(audit.ok && audit.warnings.some(w => w.code === 'abnormal_height'))
@@ -703,7 +713,9 @@ test('漫游贴图只接受受管文件，房间几何改动标记烘焙过期',
   assert.throws(()=>validateProject(p),/normalMap/)
 })
 
-test('照片级做法可由工具和资源读取，未配置时说明原因且不启动', async t => {
+// 有 Python 环境时会真的开始烘焙，测试里去掉。
+delete process.env.PHOTO_PYTHON
+test('照片级做法可由工具和资源读取，缺环境时说明原因且不启动', async t => {
   const root = await workspace(t)
   const { client, call, fails } = await connect(t, { root })
   const { guide } = await call('rc_blender_and_render', { action: 'photo_guide' })
@@ -712,7 +724,7 @@ test('照片级做法可由工具和资源读取，未配置时说明原因且�
   assert.equal(contents[0].text, guide)
   assert.match(client.getInstructions(), /photo_guide/)
   assert.equal((await call('rc_blender_and_render', { action: 'photo_status' })).ready, false)
-  assert.deepEqual((await call('rc_blender_and_render', { action: 'photo_update', dryRun: true })).zones, [])
-  await fails('rc_blender_and_render', { action: 'photo_update' }, /还没有照片级配置/)
+  assert.deepEqual((await call('rc_blender_and_render', { action: 'photo_update', dryRun: true })).zones, ['f1', 'f2'])
+  await fails('rc_blender_and_render', { action: 'photo_update' }, /缺少照片级所需的 Python/)
   await fails('rc_blender_and_render', { action: 'photo_stop' }, /没有正在进行/)
 })

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { parseDxf } from '../src/dxf.js'
+import { addDxfRooms, parseDxf } from '../src/dxf.js'
 
 const sampleDxfMm = [
   '0', 'SECTION', '2', 'ENTITIES',
@@ -40,4 +40,13 @@ test('parseDxf 忽略空文件、过小图形和未闭合线段', () => {
   ].join('\n')
   assert.equal(parseDxf(tiny).rooms.length, 0)
   assert.equal(parseDxf('').rooms.length, 0)
+})
+
+test('图里的文字成为房间名并猜出用途，导入时跳过已占的位置', () => {
+  const text = (type, x, y, value) => ['0', type, '8', 'TEXT', '10', String(x), '20', String(y), '40', '200', '1', value]
+  const { rooms } = parseDxf(sampleDxfMm.split('\n').toSpliced(-4, 0, ...text('TEXT', 2500, 2000, '客餐厅'), ...text('MTEXT', 6500, 1500, '{\\fSimSun|b0;主卫}\\P5.2㎡')).join('\n'))
+  assert.deepEqual(rooms.map(r => [r.name, r.kind]), [['客餐厅', 'lounge'], ['主卫', 'bath']])
+  const project = { materials: [{ id: 'f', surface: 'floor' }, { id: 'w', surface: 'wall' }, { id: 'd', surface: 'wood' }], rooms: [], items: [{ id: 'old' }], routes: [] }
+  assert.equal(addDxfRooms(project, rooms).length, 2); assert.equal(addDxfRooms(project, rooms).length, 0); assert.equal(project.items.length, 1)
+  assert.equal(addDxfRooms(project, rooms, { replace: true }).length, 2); assert.deepEqual(project.items, []); assert.equal(project.rooms[1].finishes.floor, 'f')
 })
