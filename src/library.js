@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { findBlenderBinary } from './blender.js'
+import { boundsSize, centreGlb, glbBounds, readGlb } from './glb.js'
 
 const USER_AGENT = 'RoomCanvas/2.0 (local-first architectural viewer)'
 const PH_CACHE_TTL = 10 * 60 * 1000
@@ -238,6 +239,13 @@ function runProcess(bin, args, timeoutMs = 90_000) {
   })
 }
 
+/** 模型摆到原点，并量出真实尺寸。素材站登记的尺寸不一定准，画面按文件本身显示。 */
+async function settle(file, fallback) {
+  const raw = await readFile(file), bytes = centreGlb(raw), box = glbBounds(readGlb(bytes).json)
+  if (bytes !== raw) await writeFile(file, bytes)
+  return { size: bytes.length, dimensions: box ? boundsSize(box).map(v => Math.max(.05, v)) : fallback }
+}
+
 /** 下载 Poly Haven CC0 3D 模型并借助本机 Blender 打包成单个归零米制 .glb 到 private/assets/。 */
 export async function importPolyHavenModel({ root, assetId, name = '' }) {
   const cleanId = String(assetId || '').trim()
@@ -279,11 +287,10 @@ export async function importPolyHavenModel({ root, assetId, name = '' }) {
       `ah.export_object_glb(anchor, ${JSON.stringify(outPath)})`
     ].join('\n')
     await runProcess(blender.binary, ['-b', '--python-exit-code', '1', '--python-expr', pyCode])
-    const bytes = await readFile(outPath)
     return {
       ok: true,
       file: outFile,
-      size: bytes.length,
+      ...await settle(outPath, [1.2, .9, 1]),
       name: String(name || cleanId).trim().slice(0, 60),
       source: 'polyhaven',
       sourceId: cleanId
@@ -331,6 +338,8 @@ export async function searchBlenderKit({ query = 'sofa', assetType = 'model', fr
       name: r.name || 'BlenderKit 资产',
       free: Boolean(r.isFree),
       thumb: r.thumbnailSmallUrl || r.thumbnailLargeUrl || '',
+      license: r.license || '',
+      author: r.author?.fullName?.trim() || '',
       assetType: r.assetType || 'model',
       downloadUrl: gltf?.downloadUrl || '',
       sizeBytes: gltf?.fileUploadSize || 0,
@@ -362,14 +371,13 @@ export async function importBlenderKitModel({ root, assetId, downloadUrl, name =
   const shortId = safeSlug(String(assetId || Date.now().toString(36)).slice(0, 16), 24)
   const file = `bk_${shortId}.glb`
   const dest = path.join(root, 'private', 'assets', file)
-  const dl = await downloadToFile(filePath, dest)
+  await downloadToFile(filePath, dest)
   const dims = Array.isArray(dimensions) && dimensions.length === 3 ? dimensions : [1.4, 0.9, 1.0]
   return {
     ok: true,
     file,
-    size: dl.size,
+    ...await settle(dest, dims),
     name: String(name || 'BlenderKit 家具').trim().slice(0, 60),
-    dimensions: dims,
     source: 'blenderkit',
     sourceId: String(assetId || shortId).slice(0, 100)
   }

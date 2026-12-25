@@ -17,9 +17,9 @@ import { calibrateProjectDimensions } from './src/calibrate.js'
 import { parseDxf } from './src/dxf.js'
 import { planFurnitureWithAI } from './src/furniture-ai.js'
 import {
-  importBlenderKitModel, importPolyHavenHdri, importPolyHavenModel,
-  importPolyHavenTexture, searchBlenderKit, searchPolyHaven
+  importPolyHavenHdri, importPolyHavenTexture, searchBlenderKit, searchPolyHaven
 } from './src/library.js'
+import { collectModels, downloadModel, editModel, findModels, modelAsset, saveThumb, useModel } from './src/model-library.js'
 import { planMepWithAI } from './src/mep-ai.js'
 import { getPublicCloudConfig, saveCloudConfig } from './src/render/config.js'
 import { enhanceRenderWithAI } from './src/render/enhance.js'
@@ -131,6 +131,8 @@ export async function savePrivateProject(input, { root = appRoot, expectedRevisi
     }
     await replaceFile(target, serialized)
   })
+  // 用过的模型收进共用模型库。收不进去不影响保存。
+  await collectModels(root, project).catch(() => {})
   return { source: 'private', project, assets, revision: revisionOf('private', serialized) }
 }
 
@@ -558,7 +560,7 @@ export async function createViewer({ root = appRoot, example = false, driveId, d
           result = await importPolyHavenHdri({ root, assetId: opts.assetId, resolution: opts.resolution || '2k' })
           if (result.file) uploaded.add(result.file)
         } else if (type === 'models') {
-          result = await importPolyHavenModel({ root, assetId: opts.assetId, name: opts.name || '' })
+          result = await downloadModel(root, 'polyhaven', { assetId: opts.assetId, name: opts.name || '' })
           if (result.file) uploaded.add(result.file)
         } else {
           return send(400, JSON.stringify({ error: '不支持的 Poly Haven 素材类型。' }), '.json')
@@ -567,6 +569,31 @@ export async function createViewer({ root = appRoot, example = false, driveId, d
       } catch (err) {
         return send(err.status || 500, JSON.stringify({ error: err.message || '下载 Poly Haven 素材失败。' }), '.json')
       }
+    }
+
+    if (url.startsWith('/api/library/models')) {
+      // 示例模式不显示个人内容。
+      if (example) return isRead(req.method) ? send(200, JSON.stringify({ provider: 'library', total: 0, items: [], types: {}, skipped: [] }), '.json') : send(405, JSON.stringify({ error: '示例模式为只读，无法使用共用模型库。' }), '.json')
+      try {
+        const name = url.slice('/api/library/models/'.length)
+        if (req.method === 'GET' && url === '/api/library/models') {
+          const qs = new URL(req.url, 'http://127.0.0.1').searchParams
+          return send(200, JSON.stringify(await findModels(root, { query: qs.get('q') || '', type: qs.get('type') || undefined, hidden: qs.get('hidden') === 'true', limit: 200 })), '.json')
+        }
+        if (req.method === 'GET') return send(200, await readFile(await modelAsset(root, name)), path.extname(name))
+        if (req.method === 'POST' && name.endsWith('.jpg')) {
+          await saveThumb(root, name.slice(0, -4), await readBuffer(req, 2 ** 19))
+          return send(200, '{"ok":true}', '.json')
+        }
+        const opts = JSON.parse((await readBuffer(req, 64 * 1024)).toString('utf8') || '{}')
+        if (req.method === 'POST' && name === 'use') {
+          const result = await useModel(root, opts.id)
+          uploaded.add(result.file)
+          return send(200, JSON.stringify(result), '.json')
+        }
+        if (req.method === 'POST' && name === 'edit') return send(200, JSON.stringify(await editModel(root, opts.id, { name: opts.name, hidden: opts.hidden })), '.json')
+        return send(404, JSON.stringify({ error: '没有这个接口。' }), '.json')
+      } catch (err) { return send(err.status || 400, JSON.stringify({ error: err.message || '共用模型库出错。' }), '.json') }
     }
 
     if (req.method === 'GET' && url === '/api/library/blenderkit') {
@@ -589,8 +616,9 @@ export async function createViewer({ root = appRoot, example = false, driveId, d
       try {
         const raw = (await readBuffer(req, 64 * 1024)).toString('utf8').trim()
         const opts = raw ? JSON.parse(raw) : {}
-        const result = await importBlenderKitModel({
-          root,
+        const result = await downloadModel(root, 'blenderkit', {
+          license: opts.license,
+          author: opts.author,
           assetId: opts.assetId,
           downloadUrl: opts.downloadUrl,
           name: opts.name || '',

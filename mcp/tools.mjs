@@ -35,6 +35,7 @@ import { navigation, routeTo } from '../src/walk.js'
 import { placeStair, removeStair, stairCore, stairOptions, suggestStair } from '../src/stair.js'
 import { alignShared, arrange, auditProject, moveRoom, serviceReport } from '../src/studio.js'
 import { styleMaterials, styleThemes } from '../src/visual.js'
+import { modelId, useModel } from '../src/model-library.js'
 import { deleteProject, listBackups, listProjects, loadBaseline, restoreBackup, savePrivateAsset, saveProjectAs, switchProject } from '../server.mjs'
 import { ENHANCE_STYLE_PRESETS, enhanceRenderWithAI } from '../src/render/enhance.js'
 import { describeItem, describeRoom, describeStair, find, findRoom, kelvinOf, round, summarize } from './describe.mjs'
@@ -662,6 +663,28 @@ export function createTools(store) {
   })
 
   const itemProps = ['name', 'position', 'rotationDeg', 'scale', 'size', 'asset', 'unitPrice', 'spec']
+  // rows 里写了 model 的，先从共用模型库取来，再改项目。
+  const editWithModels = async (args, rows, change) => {
+    const models = new Map()
+    for (const row of rows.filter(r => r.model)) {
+      if (store.example) throw Error('只读示例不能使用共用模型库。')
+      if (row.asset || row.preset) throw Error('model 不能和 asset、preset 一起写。')
+      if (row.size) throw Error('用 model 时尺寸取自模型本身。要放大缩小请写 scale。')
+      if (!models.has(row.model)) models.set(row.model, await useModel(store.root, row.model, { plan: args.dryRun === true }))
+    }
+    const result = await edit(args, p => change(p, models)), check = [...models.values()].filter(m => m.facing === 'unsure').map(m => m.name)
+    return { ...result, ...(check.length && { checkFacing: [...new Set(check)], hint: '这些模型的朝向还没核实过，请看一眼正面对不对。' }) }
+  }
+  /** 换上共用模型：尺寸、出处和开合动作一起带来。没写高度的，吊装和壁挂件自动定高。 */
+  const wear = (item, model, room, args) => {
+    if (!model) return item
+    for (const key of ['interaction', 'sourceId', 'cabinet', 'cabinetState', 'shop']) delete item[key]
+    Object.assign(item, structuredClone(model.item))
+    item.name = args.name ?? model.name
+    if (args.scale) item.scale = args.scale.map((v, k) => round(v * model.item.scale[k], 4))
+    if (!args.position && model.mount) item.position = [item.position[0], round(Math.max(0, model.mount.floor ?? room.height - model.mount.ceiling)), item.position[2]]
+    return item
+  }
   define('rc_edit_furniture', {
     title: '软装与定制柜', shared: Object.keys(common), annotations: { ...writeHint, openWorldHint: true },
     description: '编辑独立家具、布局与定制柜。position 为 [x, y, z] 米，相对房间包围框左上角，指向家具中心。rotationDeg 为绕竖轴角度，0 朝南，90 朝东。default 软装需先 unpack_defaults。',
@@ -669,26 +692,27 @@ export function createTools(store) {
       room: roomKey.optional(), toRoom: roomKey.describe('移动或复制到的房间').optional(), item: text(48, '家具 ID').optional(), items: many(text(48, '家具 ID'), '家具 ID 列表', 512).optional(), id: text(48, '新家具 ID').optional(),
       preset: choice(furniturePresets.map(f => f.key), furniturePresets.map(f => f.key + ' ' + f.name).join('，')).optional(), name: text(80, '名称').optional(),
       position: triple('房间局部坐标 [x, y, z]，米').optional(), rotationDeg: number(-360, 360, '水平转角，度').optional(), scale: triple('缩放倍数').optional(), size: triple('宽、高、深，米').optional(),
-      asset: text(120, 'private/assets 内已有的 GLB/GLTF 文件名').optional(), unitPrice: number(0, 1e9, '单件价格').optional(), spec: text(100, '规格').optional(), clear: clear(['asset', 'unitPrice', 'spec']).optional(),
+      asset: text(120, 'private/assets 内已有的 GLB/GLTF 文件名').optional(), model: z.string().regex(modelId).describe('共用模型的 id，取自 rc_asset_library 的 search（source=library）。尺寸、出处和开合动作一并带上').optional(), unitPrice: number(0, 1e9, '单件价格').optional(), spec: text(100, '规格').optional(), clear: clear(['asset', 'unitPrice', 'spec']).optional(),
       clearance: number(0, 3, '门前预留，米，默认 0.8').optional(), brief: text(1000, '布局需求，如“床靠东墙，增加书桌”').optional(), replaceExisting: flag('允许替换该房间已有独立家具').optional(),
       allowCloudAI: flag('允许把房间尺寸与需求发给已配置的云端模型，默认 false，仅用本地规则。须先征得用户同意').optional(),
-      layout: z.array(z.strictObject({ preset: choice(furniturePresets.map(f => f.key), '款式').optional(), id: text(48, '家具 ID').optional(), name: text(80, '名称，决定造型').optional(),
+      layout: z.array(z.strictObject({ preset: choice(furniturePresets.map(f => f.key), '款式').optional(), model: z.string().regex(modelId).describe('共用模型的 id').optional(), id: text(48, '家具 ID').optional(), name: text(80, '名称，决定造型').optional(),
         position: triple('[x, y, z]，米'), rotationDeg: number(-360, 360, '水平转角，度').optional(), size: triple('宽、高、深，米').optional() })).min(1).max(80).describe('整间家具清单').optional(),
       cabinet: cabinetShape.optional(), shop: shopShape.optional(), pattern: patternShape.optional(), ...common,
       sourcePath: text(1000, '本机文件的绝对路径（GLB/GLTF 模型、PNG/JPG/WebP 图片、HDR/EXR 环境光、DXF、PDF）').optional(), assetName: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,90}$/i).describe('保存为的文件名（不含扩展名），默认取原文件名').optional(),
     },
     actions: {
-      add: { about: '新增，需 preset，或 name 与 size。默认放在房间中心。', need: ['room'], may: ['preset', 'id', ...itemProps], run: args => edit(args, p => {
+      add: { about: '新增，需 model、preset，或 name 与 size。默认放在房间中心，model 吊装、壁挂的自动定高。', need: ['room'], may: ['model', 'preset', 'id', ...itemProps], run: args => editWithModels(args, [args], (p, models) => {
         const room = findRoom(p, args.room), b = roomBounds(room), preset = furniturePresets.find(f => f.key === args.preset)
-        if (!preset) requireAll(args, ['name', 'size'], '未使用 preset 时')
+        const model = models.get(args.model)
+        if (!preset && !model) requireAll(args, ['name', 'size'], '未使用 preset 或 model 时')
         p.items ??= []
-        const item = itemArgs({ id: idFor(p.items, args.id, 'item'), name: preset?.name, room: room.id, position: [round(b.width / 2), 0, round(b.depth / 2)], rotation: [0, 0, 0], scale: [1, 1, 1], size: preset && [...preset.size], source: 'procedural' }, args)
+        const item = wear(itemArgs({ id: idFor(p.items, args.id, 'item'), name: model?.name || preset?.name, room: room.id, position: [round(b.width / 2), 0, round(b.depth / 2)], rotation: [0, 0, 0], scale: [1, 1, 1], size: preset && [...preset.size], source: 'procedural' }, args), model, room, args)
         if(preset?.key.startsWith('device_')) item.interaction={type:preset.key.slice(7)}
         if(preset?.key==='device_ac'&& !args.position) item.position[1]=Math.max(0,room.height-item.size[1]-.12)
         p.items.push(item)
         return { item: describeItem(item), ...(room.customFurnished || room.kind === 'empty' ? {} : { hint: '该房间仍显示默认软装，如需逐件控制请执行 unpack_defaults。' }) }
       }) },
-      update: { about: '移动、旋转、缩放或修改属性。', need: ['item'], may: ['toRoom', ...itemProps, 'clear'], run: args => edit(args, p => {
+      update: { about: '移动、旋转、缩放、修改属性，或用 model 换成共用模型（位置、朝向和高度不变，名称跟着模型改）。', need: ['item'], may: ['toRoom', 'model', ...itemProps, 'clear'], run: args => editWithModels(args, [args], (p, models) => {
         const item = itemOf(p, args.item)
         if (args.toRoom) {
           requireAll(args, ['position'], '换房间时')
@@ -696,6 +720,7 @@ export function createTools(store) {
         }
         if(item.interaction?.bindings&&((args.asset&&args.asset!==item.asset)||args.clear?.includes('asset'))) delete item.interaction.bindings
         itemArgs(item, args)
+        wear(item, models.get(args.model), null, { position: item.position, ...args })
         return { item: describeItem(item), ...(item.shop && item.shop.signature !== signature(item) ? { hint: '柜体尺寸已变，孔位与封边记录失效，请 clear_shop 后重配。' } : {}) }
       }) },
       copy: { about: '复制一件。', need: ['item', 'position'], may: ['toRoom', 'id', 'rotationDeg'], run: args => edit(args, p => {
@@ -709,14 +734,15 @@ export function createTools(store) {
         p.items = p.items.filter(i => !ids.includes(i.id))
         return { deleted: ids }
       }) },
-      furnish_room: { about: '按清单一次摆好整间，替换该房间全部独立家具。每项需 preset，或 name 与 size。有碰撞、挡门或越界时整体拒绝并列出问题。', need: ['room', 'layout'], may: ['replaceExisting'], run: args => edit(args, p => {
+      furnish_room: { about: '按清单一次摆好整间，替换该房间全部独立家具。每项需 model、preset，或 name 与 size。有碰撞、挡门或越界时整体拒绝并列出问题。', need: ['room', 'layout'], may: ['replaceExisting'], run: args => editWithModels(args, args.layout, (p, models) => {
         const room = findRoom(p, args.room), existing = (p.items || []).filter(i => i.room === room.id)
         if (existing.length && !args.replaceExisting) throw Error('该房间已有 ' + existing.length + ' 件独立家具。确认替换请设 replaceExisting=true。')
         p.items = (p.items || []).filter(i => i.room !== room.id)
         const added = args.layout.map((row, i) => {
           const preset = furniturePresets.find(f => f.key === row.preset)
-          if (!preset) requireAll(row, ['name', 'size'], '第 ' + (i + 1) + ' 项')
-          const item = itemArgs({ id: idFor(p.items, row.id, 'item'), name: preset?.name, room: room.id, position: row.position, rotation: [0, 0, 0], scale: [1, 1, 1], size: preset && [...preset.size], source: 'procedural' }, row)
+          const model = models.get(row.model)
+          if (!preset && !model) requireAll(row, ['name', 'size'], '第 ' + (i + 1) + ' 项')
+          const item = wear(itemArgs({ id: idFor(p.items, row.id, 'item'), name: model?.name || preset?.name, room: room.id, position: row.position, rotation: [0, 0, 0], scale: [1, 1, 1], size: preset && [...preset.size], source: 'procedural' }, row), model, room, row)
           p.items.push(item)
           return item
         })

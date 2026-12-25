@@ -19,7 +19,7 @@ const pageModules = `
   main dom panels scene surfaces swatches furnish furnish-kit plan svg plan-tools geometry editor dxf mep calibrate cad validate rules
   visual stair models ceiling facade facade-light lighting surface-field walk devices immersive interactions
   appliances interaction-panel studio studio-panel stage view detail detail-panel review review-panel design pano-viewer
-  photo-walk photo-packed photo-codec photo-codec-worker photo-panel clients-panel render-extras sunlight sun-panel narration`.trim().split(/\s+/)
+  photo-walk photo-packed photo-codec photo-codec-worker photo-panel clients-panel library-panel render-extras sunlight sun-panel narration`.trim().split(/\s+/)
 const threeAddons = `
   geometries/RoundedBoxGeometry environments/RoomEnvironment utils/BufferGeometryUtils
   loaders/GLTFLoader loaders/HDRLoader loaders/EXRLoader libs/fflate.module math/SimplexNoise
