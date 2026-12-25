@@ -177,7 +177,7 @@ GPU 由 `photo_gpu.py` 在每个脚本之前切换。不要为了支持 GPU 去�
 
 新户型不用写配置。`photo_status` 返回 `auto: true` 时，分区、探针、灯光基准、曝光、材质、窗帘、植物和窗外景色都按项目自动生成，设计改了会自动重新推算。
 
-1. 录入户型。有 DXF 时用 `rc_floorplan` 的 `import_dxf`，只在本机处理，图里的房间名会一起读入。DWG 先请用户另存为 DXF。只有图片时，征得同意后用 `analyze` 云端识图，或在网页的编辑里对着图画。门窗要自己补，尺寸要核对。
+1. 录入户型。有 DXF 时用 `rc_floorplan` 的 `import_dxf`，只在本机处理，房间、名称、门、窗和洞口一起读入。先 `dryRun`，把返回的 `review` 逐条和用户核对，再正式导入。文件里有几张图时用 `plan` 选，楼上的图用 `level`。DWG 先请用户另存为 DXF，天正图先导出 T3 格式。只有图片时，征得同意后用 `analyze` 云端识图，或在网页的编辑里对着图画。图片识别的门窗和尺寸要逐项核对。
 2. 按客户要的风格选材质，布置家具。家具先从共用模型库里选（`rc_asset_library` 的 `source=library`），没有合适的再征得同意下载。`npm run check` 通过，`rc_run_audit` 没有严重问题。
 3. `photo_update` 先 `dryRun`，再正式更新。一套单层公寓就是一层。
 4. 按“验收”逐个房间看。常见调整写进 `private/photo-studio/options.json`，改完再更新：

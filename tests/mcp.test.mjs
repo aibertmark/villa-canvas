@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { drawings } from './cad-drawings.mjs'
 import { once } from 'node:events'
 import { access, copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { request } from 'node:http'
@@ -664,6 +665,19 @@ test('原始结构基准、机位、环境光、复核资料、导入素材与�
   assert.ok(!(await readFile(file(root), 'utf8')).includes('dxf_1'))
   await call('rc_floorplan', { action: 'import_dxf', file: plan, replaceExisting: true })
   assert.deepEqual(JSON.parse(await readFile(file(root), 'utf8')).rooms.map(r => r.id), ['dxf_1'])
+  // 双线墙图纸连门窗一起读，多张图可以选，再放一份到二层。
+  const flat = join(root, 'flat.dxf')
+  await writeFile(flat, drawings.several())
+  const several = (await call('rc_edit_furniture', { action: 'import_asset', sourcePath: flat })).file
+  const read = await call('rc_floorplan', { action: 'import_dxf', file: several, replaceExisting: true })
+  assert.equal(read.rooms.length, 7); assert.equal(read.wallThicknessMm, 120)
+  assert.deepEqual(read.plans.map(p => p.chosen), [false, true, false])
+  assert.ok(read.review.some(v => v.code === 'archway'))
+  assert.equal(read.rooms.flatMap(r => r.openings).length, 10)
+  assert.equal((await call('rc_floorplan', { action: 'import_dxf', file: several, plan: 1, level: 2 })).rooms.length, 7)
+  await fails('rc_floorplan', { action: 'import_dxf', file: several, plan: 9, dryRun: true }, /只有 3 张/)
+  await fails('rc_floorplan', { action: 'import_dxf', file: several, layers: ['TEXT'], dryRun: true }, /没有围出房间/)
+  await fails('rc_edit_furniture', { action: 'import_asset', sourcePath: join(root, 'x.dwg') }, /DWG/)
   // 识图结果核验在本地完成。
   const audit = await call('rc_floorplan', { action: 'audit', data: { rooms: [{ id: 'a', name: '客厅', x: 0, z: 0, width: 4, depth: 3, height: 30 }] } })
   assert.ok(audit.ok && audit.warnings.some(w => w.code === 'abnormal_height'))

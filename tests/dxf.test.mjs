@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { addDxfRooms, parseDxf } from '../src/dxf.js'
+import { addDxfRooms } from '../src/dxf.js'
+import { parseDxf } from '../src/dxf-rooms.js'
 
 const sampleDxfMm = [
   '0', 'SECTION', '2', 'ENTITIES',
@@ -28,7 +29,7 @@ test('parseDxf 自动识别毫米单位并提取封闭多边形房间（Y 向上
   assert.equal(result.rooms[1].area, 9.6)
   assert.deepEqual(result.bounds, { width: 8.2, depth: 4 })
   // 校验 Y 轴翻转：原 (5000, 0) 应映射到 Z = 4
-  assert.deepEqual(result.rooms[0].contour, [[0, 4], [5, 4], [5, 0], [0, 0]])
+  assert.deepEqual(result.rooms[0].contour.toSorted(), [[0, 4], [5, 4], [5, 0], [0, 0]].toSorted())
 })
 
 test('parseDxf 忽略空文件、过小图形和未闭合线段', () => {

@@ -19,7 +19,7 @@ const PUBLISHED = {
   'skills/cloud-delivery': 'SKILL.md',
   'skills/photoreal': 'SKILL.md',
   src: `appliances.js blender.js cad.js calibrate.js ceiling.js clients-panel.js clients.js design.js detail-panel.js detail.js devices.js dom.js
-    dxf.js editor.js facade-light.js facade.js furnish-kit.js furnish.js furniture-ai.js geometry.js glb.js immersive.js
+    dxf.js dxf-read.js dxf-rooms.js editor.js facade-light.js facade.js furnish-kit.js furnish.js furniture-ai.js geometry.js glb.js immersive.js
     interaction-panel.js interactions.js library-panel.js library.js lighting.js main.js mep-ai.js mep.js model-library.js models.js narration.js panels.js
     pano-viewer.js photo-codec-worker.js photo-codec.js photo-packed.js photo-panel.js photo-walk.js plan-tools.js plan.js render-extras.js review-panel.js review.js
     rules.js scene.js stage.js stair.js studio-panel.js studio.js style.css sun-panel.js sunlight.js surface-field.js surfaces.js svg.js
@@ -28,7 +28,7 @@ const PUBLISHED = {
     manager.js modal.js photo-cloud-jobs.js photo-cloud.js photo-jobs.js photo-setup.js runpod.js walk-jobs.js`,
   'src/share': 'compact.js encode.js index.html jobs.js pack.js page.css page.js preview.js publish.js review-page.js review.js worker.js wrangler.toml',
   tests: `ai-plan.test.mjs cad.test.mjs calibrate.test.mjs ceiling.test.mjs clients.test.mjs design.test.mjs detail.test.mjs
-    drive-auth.test.mjs drive.test.mjs dxf.test.mjs enhance.test.mjs entry.test.mjs facade-light.test.mjs
+    drive-auth.test.mjs drive.test.mjs dxf.test.mjs cad-read.test.mjs cad-drawings.mjs enhance.test.mjs entry.test.mjs facade-light.test.mjs
     facade.test.mjs field-fill.test.mjs hd-flow.test.mjs interaction.test.mjs mcp.test.mjs mep.test.mjs
     model-library.test.mjs models.test.mjs narration.test.mjs photo-cloud-jobs.test.mjs photo-cloud.test.mjs photo-codec.test.mjs photo-jobs.test.mjs photo-setup.test.mjs photo-walk.test.mjs plan-tools.test.mjs reflection-depth.test.mjs
     render-qa.test.mjs render.test.mjs review.test.mjs server.test.mjs share-review.test.mjs share.test.mjs stair.test.mjs studio.test.mjs sunlight.test.mjs support.mjs
