@@ -122,7 +122,7 @@ test('云端与链接的做法可由工具和资源读取，里面的每条示�
   const samples = [...guide.matchAll(/\{"action":[^`\n]*\}/g)].map(([text]) => JSON.parse(text.replace('<编号>', 'a'.repeat(22)).replace('<子域名>', 'view.example.com')))
   assert.ok(samples.length >= 12)
   // The sandbox checks the arguments first and then refuses the action itself.
-  for (const s of samples) assert.match((await ask(s.action.startsWith('photo_') ? 'rc_blender_and_render' : 'rc_share_link', s)).failed, /^当前为只读示例模式/, JSON.stringify(s))
+  for (const s of samples) assert.match((await ask(s.action === 'list' ? 'rc_clients' : s.action.startsWith('photo_') ? 'rc_blender_and_render' : 'rc_share_link', s)).failed, /^当前为只读示例模式/, JSON.stringify(s))
   const { tools } = await client.listTools(), known = tools.flatMap(x => x.inputSchema.properties.action?.enum || [])
   for (const [, name] of guide.matchAll(/`(photo_[a-z_]+)`/g)) assert.ok(known.includes(name), name)
 })

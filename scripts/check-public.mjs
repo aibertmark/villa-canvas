@@ -13,12 +13,12 @@ const PUBLISHED = {
   cloud: 'Dockerfile.runpod colab_drive_runner.py colab_render_worker.py drive_walk.py modal_blender.py photo_worker.py runpod_handler.py walk_worker.py',
   docs: 'ARCHITECTURE.md BLENDER_MCP.md CLOUD_RENDER.md DATA.md',
   example: 'project.json tour.json',
-  mcp: 'describe.mjs interaction.mjs library.mjs server.mjs share.mjs store.mjs tools.mjs',
+  mcp: 'clients.mjs describe.mjs interaction.mjs library.mjs server.mjs share.mjs store.mjs tools.mjs',
   scripts: 'check-public.mjs narrate.mjs',
   server: 'files.mjs web.mjs',
   'skills/cloud-delivery': 'SKILL.md',
   'skills/photoreal': 'SKILL.md',
-  src: `appliances.js blender.js cad.js calibrate.js ceiling.js design.js detail-panel.js detail.js devices.js dom.js
+  src: `appliances.js blender.js cad.js calibrate.js ceiling.js clients-panel.js clients.js design.js detail-panel.js detail.js devices.js dom.js
     dxf.js editor.js facade-light.js facade.js furnish-kit.js furnish.js furniture-ai.js geometry.js immersive.js
     interaction-panel.js interactions.js library.js lighting.js main.js mep-ai.js mep.js models.js narration.js panels.js
     pano-viewer.js photo-codec-worker.js photo-codec.js photo-packed.js photo-panel.js photo-walk.js plan-tools.js plan.js render-extras.js review-panel.js review.js
@@ -27,7 +27,7 @@ const PUBLISHED = {
   'src/render': `asset-qa.js background.js cloud-walk.js colab-cli.js colab-drive.js config.js drive.js enhance.js flow.js local-metal.js
     manager.js modal.js photo-cloud-jobs.js photo-cloud.js photo-jobs.js runpod.js walk-jobs.js`,
   'src/share': 'compact.js encode.js index.html jobs.js pack.js page.css page.js preview.js publish.js worker.js wrangler.toml',
-  tests: `ai-plan.test.mjs cad.test.mjs calibrate.test.mjs ceiling.test.mjs design.test.mjs detail.test.mjs
+  tests: `ai-plan.test.mjs cad.test.mjs calibrate.test.mjs ceiling.test.mjs clients.test.mjs design.test.mjs detail.test.mjs
     drive-auth.test.mjs drive.test.mjs dxf.test.mjs enhance.test.mjs entry.test.mjs facade-light.test.mjs
     facade.test.mjs field-fill.test.mjs hd-flow.test.mjs interaction.test.mjs mcp.test.mjs mep.test.mjs
     models.test.mjs narration.test.mjs photo-cloud-jobs.test.mjs photo-cloud.test.mjs photo-codec.test.mjs photo-jobs.test.mjs photo-walk.test.mjs plan-tools.test.mjs reflection-depth.test.mjs

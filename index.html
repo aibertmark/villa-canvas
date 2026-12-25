@@ -38,6 +38,7 @@
       <button type="button" id="materials"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h6v13a3 3 0 0 1-6 0zM11 9l4-4 4.2 4.2L10 18.5M13.5 14H20v6H8"/></svg>换材</button>
       <button type="button" id="furniture"><svg viewBox="0 0 24 24"><path d="M4 11V8a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v3M3 11h18v6H3zm2 6v2m14-2v2"/></svg>家具</button>
       <button type="button" id="photo" title="更新沉浸体验、写实漫游和 3D 实景的照片级画面"><svg viewBox="0 0 24 24"><path d="M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 5"/><circle cx="16.5" cy="9" r="1.5"/></svg>照片级</button>
+      <button type="button" id="clients" title="客户档案、链接台账和到期提醒"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 5a3.5 3.5 0 0 1 0 6.5M18 14.5a6.5 6.5 0 0 1 3.5 5.5"/></svg>客户<span id="clients-badge" class="clients-badge" hidden></span></button>
       <div class="tools-more">
         <button type="button" id="tools-more-btn" aria-haspopup="true" aria-expanded="false">更多 ▾</button>
         <div id="tools-more-menu" class="tools-more-menu" role="menu" hidden>
@@ -189,6 +190,13 @@
       <button id="projects-close">关闭</button>
     </div>
     <div id="projects-body" class="history-list"></div>
+  </dialog>
+  <dialog id="clients-dialog" class="history-dialog clients-dialog" aria-label="客户档案与链接">
+    <div class="cad-bar">
+      <strong>客户档案与链接</strong>
+      <button id="clients-close">关闭</button>
+    </div>
+    <div id="clients-body" class="history-list"></div>
   </dialog>
   <dialog id="keys-dialog" class="history-dialog" aria-label="快捷键速查">
     <div class="cad-bar">

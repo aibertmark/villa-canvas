@@ -8,7 +8,7 @@ import { currentJob, readJson, runJob, startJob, stopJob, toolEnv, waitJob } fro
 import { findColabBinary } from './colab-cli.js'
 import { loadCloudConfig } from './config.js'
 import { bakeInCloud, publishCloud, restoreCloud } from './photo-cloud.js'
-import { photoState } from './photo-jobs.js'
+import { onlyBake, photoState } from './photo-jobs.js'
 
 const home = root => path.join(root, 'private', 'photo-cloud')
 const sum = list => list.reduce((a, b) => a + b, 0)
@@ -60,6 +60,7 @@ export async function planCloud(root, { zones, gpu }) {
   if (new Set(zones).size !== zones.length || zones.some(id => !photo.zones.some(z => z.id === id))) throw Error('楼层无效。可用：' + photo.zones.map(z => z.id).join('、'))
   if (photo.job?.state === 'running') throw Error('本机正在更新照片级画面，请等它完成或先停止。')
   if ((await currentJob(home(root)))?.state === 'running') throw Error('已有云端烘焙在进行，请用 photo_cloud_status 查看。')
+  await onlyBake(root)
   if (!(await findBlenderBinary()).available) throw Error('没有找到 Blender。建模这一步在本机做，请先安装。')
   const disk = await statfs(root), free = disk.bavail * disk.bsize / 1e9, need = 1.1 + .6 * zones.length
   if (free < need) throw Error(`磁盘只剩 ${free.toFixed(1)} GB，至少需要 ${need.toFixed(1)} GB。请用户腾出空间，不要自行删除用户的文件。`)

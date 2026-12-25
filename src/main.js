@@ -1,5 +1,6 @@
 import {interactionPanel,writeExperience} from './interaction-panel.js'
 import { photoPanel } from './photo-panel.js'
+import { clientsPanel } from './clients-panel.js'
 import {catalog,identify} from './interactions.js'
 import {styleThemes,styleMaterials} from './visual.js'
 import {batchDialog,geometryDialog,repairDialog,servicesDialog} from './studio-panel.js'
@@ -49,7 +50,7 @@ function notify(text, persist = false) {
   if (text && !persist) notifyTimer = setTimeout(() => { line.hidden = true }, 3200)
 }
 
-function start({ project: initial, source, readOnly, revision }) {
+function start({ project: initial, source, readOnly, revision, client }) {
   let { project, scheme, other } = unpackDesign(initial)
   function activeDesign() {
     return { ...project, rooms: project.rooms.map(r => ({ ...r, finishes: plans[scheme][r.id] || r.finishes })) }
@@ -248,7 +249,8 @@ function start({ project: initial, source, readOnly, revision }) {
     }
   }
 
-  const DRAFT_KEY = 'room_canvas_draft_v2_' + source + '_' + project.title
+  // 每个客户窗口的端口会重复使用，草稿须按客户分开，否则可能恢复到别人的项目里。
+  const DRAFT_KEY = 'room_canvas_draft_v2_' + source + '_' + (client ? client.id + '_' : '') + project.title
   let draftTimer = 0
   function saveLocalDraft() {
     clearTimeout(draftTimer)
@@ -3478,7 +3480,7 @@ function start({ project: initial, source, readOnly, revision }) {
     document.body.classList.toggle('plan-active', planar)
 
     $('#title').textContent = roomName || '空间画布'
-    $('#source').textContent = inRoom ? '返回全屋 · Esc' : project.title
+    $('#source').textContent = inRoom ? '返回全屋 · Esc' : client ? '客户 · ' + client.name : project.title
     $('#rooms').value = room ?? ''
     $('#levels').value = level ?? ''
     $('#snapshot').disabled = planar
@@ -3688,6 +3690,14 @@ function start({ project: initial, source, readOnly, revision }) {
   $('#redo-btn').onclick = redoAction
   $('#save-global').onclick = saveGlobalProject
   $('#projects-btn').onclick = openProjectsDialog
+  if (client) document.title = client.name + ' · ' + document.title
+  $('#clients').hidden = readOnly
+  if (!readOnly) {
+    const clients = clientsPanel({ el, button, notify, dialog: $('#clients-dialog'), body: $('#clients-body'), badge: $('#clients-badge') })
+    $('#clients').onclick = clients.open
+    $('#clients-close').onclick = () => $('#clients-dialog').close()
+    clients.remind().catch(() => {})
+  }
   $('#projects-close').onclick = () => $('#projects-dialog').close()
   $('#history-btn').onclick = openHistoryDialog
   $('#history-close').onclick = () => $('#history-dialog').close()

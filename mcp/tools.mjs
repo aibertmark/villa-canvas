@@ -2,6 +2,7 @@ import { interactionTools } from './interaction.mjs'
 import { photoStatus, startPhoto, stopPhoto } from '../src/render/photo-jobs.js'
 import { cloudStatus, planCloud, startCloud, stopCloud, undoCloud, useCloud } from '../src/render/photo-cloud-jobs.js'
 import { libraryTools } from './library.mjs'
+import { clientTools } from './clients.mjs'
 import { shareTools } from './share.mjs'
 import { validateProject } from '../src/validate.js'
 import { randomUUID } from 'node:crypto'
@@ -1231,6 +1232,7 @@ export function createTools(store) {
   interactionTools(store,{define,edit,common,readOnlyHint,itemOf})
   libraryTools(store, { define, edit })
   shareTools(store, { define })
+  clientTools(store, { define })
   return tools
 }
 

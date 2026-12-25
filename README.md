@@ -113,7 +113,7 @@ node scripts/narrate.mjs --python <装有 mlx-audio 与 soundfile 的 Python> --
 
 MCP 服务名和客户端注册名均为 `villa-canvas`，只读资源使用 `villa-canvas://` 前缀。升级已有配置时，请更新注册名和收藏的资源地址，然后重新连接。工具名仍使用 `rc_` 前缀。
 
-仓库自带本地 MCP Server，通过标准 stdio 协议提供 22 个工具和只读资源，支持 MCP 的智能体可以直接读取、修改、体检和出图。先执行 `npm ci --ignore-scripts`，再把下面的命令登记到客户端，路径换成仓库的绝对路径。
+仓库自带本地 MCP Server，通过标准 stdio 协议提供 23 个工具和只读资源，支持 MCP 的智能体可以直接读取、修改、体检和出图。先执行 `npm ci --ignore-scripts`，再把下面的命令登记到客户端，路径换成仓库的绝对路径。
 
 ```sh
 # Claude Code
@@ -154,7 +154,8 @@ Antigravity、Cursor 与 Claude Desktop 使用 JSON 配置，文件位置见[架
 - 导入本机模型、图片、HDR、DXF：`rc_edit_furniture` 的 `import_asset`。
 - 识图与尺寸核验：`rc_floorplan`。识图上传户型图到云端视觉模型，需 `allowCloudAI`。
 - AI 写实精修：`rc_blender_and_render` 的 `enhance`，需 `confirmCloud`。可附最多 3 张风格参考图（`referenceAssets`），默认按参考图识别材质、配色与光线，只学风格不改布局；查看器的精修面板同样支持多张参考图。
-- 客户链接：`rc_share_link` 打包、本机预览、上传、更新和撤销只读链接。`publish` 与 `revoke` 会改变线上内容，需 `confirmOnline`。完整做法见[云端烘焙与客户链接](skills/cloud-delivery/SKILL.md)，`guide` 返回同一份内容。
+- 客户档案：`rc_clients` 新建、查看和归档客户，`list` 汇总链接台账与到期提醒。每位客户一个独立项目，有客户后其他工具须用 `client` 写明在哪个项目里执行。
+- 客户链接：`rc_share_link` 打包、本机预览、上传、更新、延期、撤销和清理只读链接。`publish`、`extend`、`revoke` 与 `clean` 会改变线上内容，需 `confirmOnline`。完整做法见[云端烘焙与客户链接](skills/cloud-delivery/SKILL.md)，`guide` 返回同一份内容。
 - Poly Haven 与 BlenderKit 素材：`rc_asset_library`，搜索只发关键词，下载需 `confirmDownload`。
 
 需要确认参数的动作都会上传数据或从外网下载，调用前须征得用户同意。渲染服务密钥、本地视频、全屏、VR 与音频授权仅在浏览器中设置。
@@ -238,6 +239,10 @@ Antigravity、Cursor 与 Claude Desktop 使用 JSON 配置，文件位置见[架
 - 数据由 `manifest.json`、按分区命名的 GLB 与光照贴图组成，属于个人项目素材，不进入仓库。改动几何、陈设或材质后需重新烘焙。`walk_status` 的 `stale` 不检查这部分数据，请看 `photo_status`。
 
 #### 更新
+
+工具栏的「客户」按钮管理客户档案和已发出的链接。每位客户在 `private/clients/<编号>/` 有一个独立文件夹，里面是一套完整的项目，新建时只有一间空房，不带其他项目的内容。客户给的原件放 `资料`，交付成品放 `交付`。整个文件夹可以直接复制备份。云端账号和上传目的地只存在主项目，所有客户共用。
+
+链接剩 3 天到期，或到期、撤销后还占着空间时，打开页面会提示。延期不用重新打包，网址不变。清理会删除线上文件和本机分享包，设计和照片级画面保留。提醒只在打开页面或 AI 查询时出现，不会自动发送。
 
 工具栏的「照片级」按钮列出每个楼层是否最新。点「更新照片级画面」后在本机后台计算，每层约 25–55 分钟（Apple M4）。可以随时停止，下次接着算。全部完成后才换上新画面。
 

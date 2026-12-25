@@ -1,5 +1,6 @@
 import { lstat, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { hubOf } from '../clients.js'
 
 const allowedFields = [
   'modalEndpointUrl',
@@ -31,7 +32,8 @@ async function ensureDir(dir) {
 }
 
 export async function loadCloudConfig({ root }) {
-  const file = path.join(root, 'private', 'cloud-config.json')
+  // 账号属于使用者，不属于某位客户，因此只存一份。
+  const file = path.join(hubOf(root), 'private', 'cloud-config.json')
   let stored = {}
   try {
     const s = await lstat(file)
@@ -119,7 +121,7 @@ export async function saveCloudConfig(patch, { root }) {
     next[key] = val
   }
 
-  const privateDir = path.join(root, 'private')
+  const privateDir = path.join(hubOf(root), 'private')
   await ensureDir(privateDir)
   const target = path.join(privateDir, 'cloud-config.json')
   try {

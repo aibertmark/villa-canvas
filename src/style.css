@@ -348,7 +348,7 @@ details.fold>summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--t
 .draft-banner button.save-now{background:var(--green);color:white}
 @media(max-width:760px){.draft-banner{top:8px;font-size:12px;padding:4px 6px}.draft-banner button{padding:3px 7px}}
 #workspace-mode{font-size:13px;padding:6px;flex:none;background:#f3f6f3;color:var(--green)}
-body[data-workspace=simple] :is(#edit,#calibrate,#lines,#cad,#blender,#photo,#render,.guide-bar),
+body[data-workspace=simple] :is(#clients,#edit,#calibrate,#lines,#cad,#blender,#photo,#render,.guide-bar),
 body[data-workspace=drawing] :is(#blender,#photo,#render,#materials,.guide-bar){display:none}
 @media(max-width:1480px){.tools button svg{display:none}.tools button{padding-inline:7px}}
 @media(max-width:760px){
@@ -532,3 +532,30 @@ dialog.rc-tour[open]{display:block;position:fixed;inset:0;margin:0;width:100vw;h
 .rc-tour.sunny .rt-pad{bottom:170px}
 .rc-tour.sunny .rt-use{bottom:165px}
 @media(max-width:760px){.sun-dial{display:none}.sun-bar{padding:8px 10px}.sun-picks{flex-wrap:wrap}.sunny .rt-pad{bottom:250px!important}}
+
+/* 客户档案与链接台账 */
+.clients-dialog{width:min(94vw,640px)}
+.clients-dialog #clients-body{display:grid;grid-template-columns:minmax(0,1fr);justify-content:stretch;align-items:start;gap:14px;max-height:72vh;margin:10px 0 0}
+.clients-dialog #clients-body :is(.client-head,.client-link)>div:first-child{display:block;margin:0}
+.clients-dialog #clients-body :is(.client-link,.client-ask){margin-left:0}
+.clients-badge{min-width:17px;padding:0 5px;border-radius:9px;background:#a8481f;color:#fff;font-size:11px;line-height:17px;text-align:center}
+.client-new{display:grid;grid-template-columns:1fr 1fr auto;gap:10px;align-items:end}
+.client-field{display:grid;gap:3px;font-size:13px}
+.client-field input{width:100%;min-height:36px;padding:5px 10px;border:1px solid var(--rule);border-radius:8px;font:inherit}
+.client-todo{display:grid;gap:4px;padding:10px 12px;border-radius:10px;background:#fbefe7;font-size:13px}
+.client-card{padding:10px 12px;border:1px solid var(--rule);border-radius:10px;font-size:14px}
+.client-card :is(strong,small){display:block;overflow-wrap:anywhere}
+.client-head,.client-link{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.client-head>div:first-child,.client-link>div:first-child{flex:1 1 180px;min-width:0}
+.client-head select{min-height:32px;border:1px solid var(--rule);border-radius:8px;background:#fff;font-size:13px}
+.client-open,.client-here{min-height:32px;padding:4px 10px;font-size:13px}
+.clients-dialog .client-open{background:var(--fill);color:var(--accent)}
+.client-here{color:var(--muted)}
+.client-link{margin-top:8px;padding-top:8px;border-top:1px solid var(--rule)}
+.client-link[data-state=soon] small,.client-link[data-state=expired] small{color:#a8481f}
+.client-ask{display:flex;flex-wrap:wrap;flex:1 1 100%;align-items:center;gap:8px;padding:10px;border-radius:8px;background:var(--fill)}
+.client-link .client-ask small{flex:1 1 200px;color:var(--muted)}
+.client-ask button.primary{width:auto}
+.client-ask .client-field input{width:96px}
+.clients-dialog summary{cursor:pointer;font-size:14px}
+@media(max-width:560px){.client-new{grid-template-columns:1fr}}

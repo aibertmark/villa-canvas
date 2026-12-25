@@ -28,6 +28,10 @@
 
 用户要照片级、写实渲染，或要更新照片级画面时，先完整阅读 [skills/photoreal/SKILL.md](skills/photoreal/SKILL.md)，按其中的流程和验收标准做。通过 MCP 时，`rc_blender_and_render` 的 `photo_guide` 返回同一份内容。
 
+## 客户项目
+
+每位客户的项目在 `private/clients/<编号>/`，结构与主项目相同。操作前先确认是哪位客户，用 `rc_clients` 查编号，并在其他工具里写明 `client`。不要在客户之间复制设计、图纸或素材，除非用户明确要求。
+
 ## 云端烘焙与客户链接
 
 用户要用 Colab 计算照片级画面，或要生成、更新、撤销发给客户的链接时，先完整阅读 [skills/cloud-delivery/SKILL.md](skills/cloud-delivery/SKILL.md)。通过 MCP 时，`rc_share_link` 的 `guide` 返回同一份内容。上传场景、上传链接和撤销链接，每次都要先征得用户同意。
