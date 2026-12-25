@@ -51,7 +51,7 @@ export async function pool(tasks, width, tries = 5, pause = 2000) {
   await Promise.all(Array.from({ length: Math.min(width, tasks.length) }, async () => {
     while (next < tasks.length) {
       const task = tasks[next++]
-      for (let i = 1; ; i++) try { await task(); break } catch (e) { if (i >= tries) { next = tasks.length; throw e } await wait(pause * i) }
+      for (let i = 1; ; i++) try { await task(); break } catch (e) { if (i >= tries || e.name === 'AbortError') { next = tasks.length; throw e } await wait(pause * i) }
     }
   }))
 }
@@ -89,7 +89,7 @@ export async function receive(sums, whole, folder, get, temp = folder, width = 6
   try { await Promise.all([fetchAll, unpack()]) } catch (e) { tar.kill(); throw e }
 }
 
-export async function bakeInCloud(root, zone, { gpu, keep = false, minutes = 180, say = () => {} } = {}) {
+export async function bakeInCloud(root, zone, { gpu, keep = false, minutes = 180, say = () => {}, signal } = {}) {
   const studio = path.join(root, 'private', 'photo-studio'), home = path.join(root, 'private', 'photo-cloud', zone)
   await mkdir(home, { recursive: true })
   const [{ binary, available }, colab, cfg] = await Promise.all([findBlenderBinary(), findColabBinary(), loadCloudConfig({ root })])
@@ -101,7 +101,7 @@ export async function bakeInCloud(root, zone, { gpu, keep = false, minutes = 180
   const seconds = {}, timed = async (name, work) => { const t = Date.now(); try { return await work() } finally { seconds[name] = Math.round((Date.now() - t) / 1000); say(`${name} ${seconds[name]} s`) } }
 
   // Zero zones: only brings scene/final.blend up to date.
-  await timed('建模', () => exec(process.execPath, [path.join(repo, 'src/render/photo-jobs.js'), 'run', root, randomUUID()], { maxBuffer: 1 << 26 }))
+  await timed('建模', () => exec(process.execPath, [path.join(repo, 'src/render/photo-jobs.js'), 'run', root, randomUUID()], { maxBuffer: 1 << 26, signal }))
   const built = await readJson(path.join(studio, 'job.json'))
   if (built.state !== 'done') throw Error('建模没有完成：' + (built.error || built.state))
   const [project, house] = await Promise.all([readJson(path.join(root, 'private', 'project.json')), readJson(path.join(studio, 'house.json'))])
@@ -110,7 +110,7 @@ export async function bakeInCloud(root, zone, { gpu, keep = false, minutes = 180
   const age = file => stat(file).then(s => s.mtimeMs, () => 0)
   const sources = ['scene/final.blend', 'house.json'].map(f => path.join(studio, f)).concat(['photo_trim.py', 'photo_kind.py', 'photo_zone.py'].map(f => path.join(tools, f)))
   if (await age(scene) < Math.max(...await Promise.all(sources.map(age)))) await timed('精简场景', () => exec(binary, ['-b', 'scene/final.blend', '--factory-startup', '--python-exit-code', '1', '--python', path.join(tools, 'photo_trim.py'), '--', scene],
-    { cwd: studio, env: { ...process.env, SET: zone, RC_ROOT: root }, maxBuffer: 1 << 26 }))
+    { cwd: studio, env: { ...process.env, SET: zone, RC_ROOT: root }, maxBuffer: 1 << 26, signal }))
 
   const files = new Map()
   for (const n of await readdir(tools)) if (/^photo_.*\.(py|txt)$/.test(n)) files.set('tools/' + n, await readFile(path.join(tools, n)))
@@ -125,7 +125,7 @@ export async function bakeInCloud(root, zone, { gpu, keep = false, minutes = 180
   let session = await readJson(sessionFile, null)
   const temp = path.join(home, 'tmp-' + process.pid)
   await mkdir(temp, { recursive: true })
-  const run = (args, timeout = 300000) => exec(colab.binary, ['--auth=' + cfg.colabAuth, ...args], { timeout, maxBuffer: 1 << 26 })
+  const run = (args, timeout = 300000) => exec(colab.binary, ['--auth=' + cfg.colabAuth, ...args], { timeout, maxBuffer: 1 << 26, ...(args[0] !== 'stop' && { signal }) })
   // Every call is short. One that hangs has lost its connection, and a retry gets through.
   const on = (cmd, ...args) => run([cmd, '-s', session.name, ...args], cmd === 'exec' ? 45000 : 180000)
   /** Runs Python in the notebook kernel and returns what it printed after the marker. */
@@ -137,7 +137,7 @@ export async function bakeInCloud(root, zone, { gpu, keep = false, minutes = 180
       const line = stdout.split(/\r?\n/).findLast(l => l.startsWith('PHOTO:'))
       if (!line) throw Error('Colab 没有返回结果：' + stdout.slice(-300))
       return JSON.parse(line.slice(6))
-    } catch (e) { if (i >= tries) throw e; await wait(4000 * i) }
+    } catch (e) { if (i >= tries || e.name === 'AbortError') throw e; await wait(4000 * i) }
   }
   const worker = action => remote(`import subprocess,sys\nprint(subprocess.run([sys.executable,'${REMOTE}/photo_worker.py','${action}'],capture_output=True,text=True).stdout)`)
   let finished = false
@@ -156,6 +156,7 @@ export async function bakeInCloud(root, zone, { gpu, keep = false, minutes = 180
           await run(['stop', '-s', name], 30000).catch(() => {})
           session = null
           await rm(sessionFile, { force: true })
+          if (signal?.aborted) throw e
           if (i === shapes.length - 1) throw Error('Colab 暂时没有可用的 GPU，请稍后再试。')
           say(`${[kind, ...more].join(' ')} 暂时没有，换下一种`)
         }
@@ -254,18 +255,44 @@ print('PHOTO:'+json.dumps(good))`)
 
 /** Shows a cloud bake in the walk. The files are copied, so the download stays available for comparison. */
 export async function publishCloud(root, zone) {
-  const home = path.join(root, 'private', 'photo-cloud', zone), report = await readJson(path.join(home, 'report.json'), null)
+  const home = path.join(root, 'private', 'photo-cloud', zone), live = path.join(root, 'private', 'photo-walk'), report = await readJson(path.join(home, 'report.json'), null)
   if (!report) throw Error('这一层还没有云端成品。')
   const [project, house] = await Promise.all([readJson(path.join(root, 'private', 'project.json')), readJson(path.join(root, 'private', 'photo-studio', 'house.json'))])
   if (zoneSignature(project, house.zones[zone]) !== report.sign) throw Error('设计在云端烘焙之后改过，这份成品已过期。')
   const copy = path.join(home, 'publish')
   await rm(copy, { recursive: true, force: true })
   await cloneFiles(path.join(home, 'out'), copy)
+  // The floor it replaces is kept, so that restoreCloud can bring it back. A second publish keeps the first copy.
+  const before = path.join(home, 'before'), shown = await readJson(path.join(live, 'manifest.json'), null), old = shown?.sets.find(s => s.id === zone)
+  const last = await readJson(path.join(home, 'published.json'), null)
+  if (old && old.bakedAt !== last?.bakedAt) {
+    await rm(before, { recursive: true, force: true })
+    await mkdir(before, { recursive: true })
+    for (const n of await readdir(live)) if (n.startsWith(zone + '_') || n === shown.lut?.file) await cloneFiles(path.join(live, n), path.join(before, n))
+    await writeFile(path.join(before, 'manifest.json'), JSON.stringify({ ...shown, sets: [old] }))
+  }
   await publishZone(root, zone, copy, report.sign, Object.keys(house.zones))
+  const now = (await readJson(path.join(live, 'manifest.json'))).sets.find(s => s.id === zone)
+  await writeFile(path.join(home, 'published.json'), JSON.stringify({ bakedAt: now.bakedAt, report: report.bakedAt }))
+}
+
+/** Puts back the floor that publishCloud replaced. */
+export async function restoreCloud(root, zone) {
+  const home = path.join(root, 'private', 'photo-cloud', zone), before = path.join(home, 'before'), live = path.join(root, 'private', 'photo-walk', 'manifest.json')
+  const [kept, last, shown, house] = await Promise.all([readJson(path.join(before, 'manifest.json'), null), readJson(path.join(home, 'published.json'), null), readJson(live, { sets: [] }), readJson(path.join(root, 'private', 'photo-studio', 'house.json'))])
+  if (!kept || shown.sets.find(s => s.id === zone)?.bakedAt !== last?.bakedAt) throw Error('这一层现在用的不是云端成品，没有可退回的画面。')
+  const { sign, bakedAt } = kept.sets[0]
+  await publishZone(root, zone, before, sign, Object.keys(house.zones))
+  const now = await readJson(live)
+  now.sets.find(s => s.id === zone).bakedAt = bakedAt
+  await writeFile(live + '.tmp', JSON.stringify(now, null, 1))
+  await rename(live + '.tmp', live)
+  await rm(path.join(home, 'published.json'), { force: true })
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === thisScript) {
   const [, , root, zone, ...rest] = process.argv, flags = rest.filter(a => a.startsWith('--')), gpu = rest.find(a => !a.startsWith('--'))
-  bakeInCloud(path.resolve(root), zone, { gpu, keep: flags.includes('--keep'), say: text => console.log(new Date().toTimeString().slice(0, 8), text) })
-    .then(() => process.exit(0), e => { console.error('失败：' + e.message); process.exit(1) })
+  const swap = flags.includes('--use') ? publishCloud : flags.includes('--undo') ? restoreCloud : null
+  const work = swap ? swap(path.resolve(root), zone).then(() => console.log(swap === publishCloud ? '已换上云端成品。' : '已退回原来的画面。')) : bakeInCloud(path.resolve(root), zone, { gpu, keep: flags.includes('--keep'), say: text => console.log(new Date().toTimeString().slice(0, 8), text) })
+  work.then(() => process.exit(0), e => { console.error('失败：' + e.message); process.exit(1) })
 }

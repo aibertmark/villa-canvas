@@ -124,9 +124,9 @@ A、B 两个方案是两份完整的项目数据，保存时非当前方案放�
 | `rc_export_cad` | DXF、SVG、CSV，写入 `private/exports/` |
 | `rc_blender_and_render` | Blender 建模、GLB 导出与渲染任务 |
 | `rc_manage_snapshots` | 方案库、撤销与历史备份恢复 |
-| `rc_share_link` | 客户只读链接的打包、预览、上传、更新与撤销。任务由 `src/share/jobs.js` 在独立进程里执行，目的地、链接记录和进度存在 `private/share/` |
+| `rc_share_link` | 客户只读链接的打包、预览、上传、更新与撤销。任务由 `src/share/jobs.js` 在独立进程里执行（公用部分在 `src/render/background.js`，云端烘焙 `photo-cloud-jobs.js` 也用它），目的地、链接记录和进度存在 `private/share/` |
 
-只读资源有 `villa-canvas://project`、`villa-canvas://summary`、`villa-canvas://rooms/{id}`、`villa-canvas://docs/data`、`villa-canvas://docs/architecture` 和 `villa-canvas://docs/cloud`。
+只读资源有 `villa-canvas://project`、`villa-canvas://summary`、`villa-canvas://rooms/{id}`、`villa-canvas://docs/data`、`villa-canvas://docs/architecture`、`villa-canvas://docs/cloud`、`villa-canvas://docs/photoreal` 和 `villa-canvas://docs/cloud-delivery`。
 
 编辑类工具用 `action` 选择动作，每个动作声明必填与可选参数，拼错或不适用的参数会报错。多数编辑动作支持 `dryRun` 预演，以及用 `scheme` 指定 A 或 B 方案。返回的 `newRisks` 列出本次修改新增的风险。
 
