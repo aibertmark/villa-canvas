@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { gunzipSync, gzipSync } from 'node:zlib'
-import { clientProject, fixedSun, packShare, pageFiles, plainGlb } from '../src/share/pack.js'
+import { arrival, clientProject, fixedSun, packShare, pageFiles, plainGlb } from '../src/share/pack.js'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { createMcpServer } from '../mcp/server.mjs'
@@ -40,6 +40,19 @@ test('客户资料只含所选房间的白名单字段', () => {
   assert.deepEqual(p.items.map(i => [i.id, i.name, i.asset]), [['i0', '地毯', undefined]])
   assert.equal(p.site, undefined); assert.equal(p.share.start, room.id)
   assert.throws(() => clientProject(project, new Set(['x']), { title: '' }))
+})
+
+test('有带院门的前院时，从院门内开始，面朝入户门', () => {
+  const door = (wall, offset, extra) => ({ id: 'd' + wall + offset, kind: 'door', wall, offset, width: 1, height: 2.2, swing: 'in', ...extra })
+  const hall = { id: 'hall', name: '客厅', kind: 'living', level: 1, height: 3, contour: [[0, 0], [6, 0], [6, 8], [0, 8]], openings: [door(2, 1, { swing: 'none' }), door(2, 4)] }
+  const yard = { id: 'yard', name: '前院', kind: 'courtyard', level: 1, height: 3, contour: [[0, 8], [6, 8], [6, 12], [0, 12]], openings: [door(2, 3)] }
+  assert.deepEqual(arrival([hall, yard]), { start: 'yard', view: { at: [2.5, 11.1], look: [1.5, 8] } })
+  // 没有院门、没有入户门或没有院子时，照旧从室内开始。
+  assert.equal(arrival([hall, { ...yard, openings: [] }]), null)
+  assert.equal(arrival([{ ...hall, openings: [door(0, 1)] }, yard]), null)
+  assert.equal(arrival([hall]), null)
+  const { share } = clientProject({ ...project, rooms: [hall, yard], walls: [], items: [] }, new Set(['hall', 'yard']), { title: '方案' })
+  assert.equal(share.start, 'yard'); assert.deepEqual(share.view.look, [1.5, 8])
 })
 
 test('模型里的来源名称被去掉，画面数据不变', () => {
