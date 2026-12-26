@@ -153,9 +153,9 @@ const draft = Boolean(process.env.PHOTO_DRAFT)
 const spp = n => String(draft ? Math.max(4, n >> 3) : n)
 
 /** Seconds measured on an Apple M4 at full quality. Real times replace them after the first run. */
-const SECONDS = { build: 30, decor: 60, prep: 90, 'flip-B': 60, 'flip-A': 60, 'flip-V': 60, far: 60, cast: 15, 'sky-A': 120, 'sky-B': 80, 'sky-C': 30, 'sky-Vi': 150, 'sky-Vo': 90, 'sky-probe': 80,
-  'one-Vi': 150, 'one-Vo': 90, 'sun-A': 200, 'sun-B': 160, 'sun-C': 120, 'sun-V': 60, 'sun-probe': 150,
-  'lamp-A': 220, 'lamp-B': 130, 'lamp-C': 30, 'lamp-Vi': 350, 'lamp-Vo': 100, 'lamp-probe': 130, shell: 60, export: 30, pack: 40, publish: 2 }
+const SECONDS = { build: 30, decor: 60, prep: 90, 'flip-B': 60, 'flip-A': 60, 'flip-V': 60, far: 60, cast: 15, 'sky-A': 280, 'sky-B': 115, 'sky-C': 30, 'sky-Vi': 150, 'sky-Vo': 90, 'sky-probe': 80,
+  'one-Vi': 150, 'one-Vo': 90, 'sun-A': 620, 'sun-B': 390, 'sun-C': 120, 'sun-V': 60, 'sun-probe': 150,
+  'lamp-A': 2100, 'lamp-B': 790, 'lamp-C': 30, 'lamp-Vi': 350, 'lamp-Vo': 100, 'lamp-probe': 130, shell: 60, export: 30, pack: 40, publish: 2 }
 const sum = list => list.reduce((a, b) => a + b, 0)
 function estimate(state, zone) {
   return sum(Object.entries(SECONDS).map(([k, s]) => state.seconds?.[(['build', 'decor'].includes(k) ? '' : zone + '/') + k] ?? s))
@@ -176,9 +176,9 @@ export function zoneSteps(zone, stage, suns = 12) {
   // the browser blends those and computes the direct sun itself.
   const layers = Array.from({ length: suns }, (_, i) => 'N' + String(i).padStart(2, '0'))
   for (const [name, env, tag] of [['sky', { SKY: '1' }, 'K'], ['lamp', { LAMP: '1' }, 'L']]) {
-    // Skylight keeps the full map size: it draws the contact shadows. A denoised 64 samples look like 96 there.
-    const [fine, n] = tag === 'K' ? [1, 64] : [2, 96]
-    for (const [g, size] of [['A', a / fine], ['B', b / fine], ['C', c / 2]]) {
+    // Skylight keeps the full map size: it draws the contact shadows.
+    // Lamps are baked at full size too and packed at half. Walls and ceilings are large and even, so noise shows there first.
+    for (const [g, size, n] of tag === 'K' ? [['A', a, 160], ['B', b, 96], ['C', c / 2, 64]] : [['A', a, 256], ['B', b, 160], ['C', c / 2, 96]]) {
       steps.push({ id: name + '-' + g, files: ['photo_bake.py', 'photo_mats.py', 'photo_denoise.py'], clean: [g + tag + '_'],
         run: [['walk', 'photo_bake.py', [g, size, spp(n), 9], env], ['dn', g + tag + '_' + size]] })
     }
@@ -188,16 +188,16 @@ export function zoneSteps(zone, stage, suns = 12) {
     steps.push({ id: name + '-probe', files: ['photo_probe.py'], run: [['final', 'photo_probe.py', [spp(48), draft ? 256 : 1024], env]] })
   }
   for (const g of ['Vi', 'Vo']) steps.push({ id: 'one-' + g, files: ['photo_bake.py', 'photo_mats.py'], clean: [g + 'D'], run: [['walk', 'photo_bake.py', [g, 0, spp(48), 9], { ONE: '1' }]] })
-  for (const [g, size] of [['A', a / 4], ['B', b / 4], ['C', c / 4]]) {
+  for (const [g, size, n] of [['A', a / 4, 160], ['B', b / 4, 120], ['C', c / 4, 40]]) {
     steps.push({ id: 'sun-' + g, files: ['photo_sun.py', 'photo_mats.py', 'photo_denoise.py'], clean: [g + 'N'],
-      run: [['walk', 'photo_sun.py', [g, size, spp(40)]], ['dn', ...layers.map(n => g + n + '_' + size)]] })
+      run: [['walk', 'photo_sun.py', [g, size, spp(n)]], ['dn', ...layers.map(l => g + l + '_' + size)]] })
   }
   steps.push(
     { id: 'sun-V', files: ['photo_sun.py', 'photo_mats.py'], run: [['walk', 'photo_sun.py', ['V', 512, spp(256)]]] },
     { id: 'sun-probe', files: ['photo_sun.py'], run: [['final', 'photo_sun.py', ['probe', draft ? 128 : 512, spp(40)]]] })
   steps.push(
     { id: 'shell', files: ['photo_geom.py', 'photo_shell.py', 'photo_raster.py', 'photo_spread.py', 'photo_grade.py'], run: [['walk', 'photo_geom.py', []],
-      ['python', 'photo_shell.py', ['L:' + b / 2, 'K:' + b, 'D:0', ...layers.map(n => n + ':' + b / 4)]], ['python', 'photo_spread.py', [a / 4, b / 4, c / 4]]] },
+      ['python', 'photo_shell.py', ['L:' + b, 'K:' + b, 'D:0', ...layers.map(n => n + ':' + b / 4)]], ['python', 'photo_spread.py', [a / 4, b / 4, c / 4]]] },
     { id: 'export', files: ['photo_export.py'], recolor: true, run: [['walk', 'photo_export.py', []]] },
     { id: 'pack', files: ['photo_pack.py', 'photo_grade.py'], run: [['python', 'photo_pack.py', [stage, a, b, c, '--split']]] })
   return steps

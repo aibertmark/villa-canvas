@@ -50,11 +50,22 @@ def stack(name,layers,w):      # 多张同尺寸图叠成一个文件，没有 m
     with gzip.open(f'{OUT}/{SET}_{name}.bin','wb',4) as f:
         for x in layers: f.write(e9(x).tobytes())
     return dict(file=SET+'_'+name+'.bin',w=w,h=x.shape[0],layers=len(layers))
+GEO=np.load(SD+'geom.npz') if os.path.exists(SD+'geom.npz') else {}; PLACE={}
+def seam(g,x):      # 每块展开面最外一圈像素常采到隔壁的墙体或缝隙，拼缝处会露出锯齿状的杂点：用同一块面内侧的光补上。太窄的面不动
+    if g+'p' not in GEO: return x
+    z=x.shape[0]
+    if (g,z) not in PLACE:
+        from photo_raster import raster
+        on=(raster(GEO[g+'u'],GEO[g+'p'],z)[0]>=0).astype(np.uint8); lab=cv2.connectedComponents(on,connectivity=4)[1]; d=cv2.distanceTransform(on,cv2.DIST_L2,5); half=np.zeros(lab.max()+1,np.float32); np.maximum.at(half,lab.ravel(),d.ravel())
+        core=((on>0)&((half[lab]<4)|(d>2))).astype(np.uint8)
+        if not core.any(): return x
+        near=cv2.distanceTransformWithLabels(1-core,cv2.DIST_L2,5,labelType=cv2.DIST_LABEL_PIXEL)[1]; at=np.zeros(near.max()+1,np.int64); m=core>0; at[near[m]]=np.flatnonzero(m.ravel()); PLACE[g,z]=at[near]
+    return x[::-1].reshape(-1,3)[PLACE[g,z]][::-1].copy()
 def suns(e):
     K=range(len(SUNS)); e['suns']=[list(x) for x in SUNS]; e['home']=dict(at=list(SUN),color=[1,.80,.58],strength=15)
     for g in 'ABC':
         p=[f'{SD}{g}N{i:02}_{SZ[g]//4}_dn.exr' for i in K]
-        if os.path.exists(p[0]): e['tex']['sun_'+g]=stack('sun_'+g,[load(q) for q in p],SZ[g]//4)
+        if os.path.exists(p[0]): e['tex']['sun_'+g]=stack('sun_'+g,[seam(g,load(q)) for q in p],SZ[g]//4)
     for g in('Vi','Vo'):
         if os.path.exists(f'{SD}{g}N.npy'):
             X=np.load(f'{SD}{g}N.npy').astype(np.float32); w=2048; h=-(-X.shape[1]//w); e['tex']['sun_'+g]=stack('sun_'+g,[np.pad(x,((0,w*h-len(x)),(0,0))).reshape(h,w,3) for x in X],w)
@@ -62,8 +73,8 @@ def suns(e):
     shutil.copy2(W+'S.glb',f'{OUT}/{SET}_S.glb'); e['cast']=True
 def lamps(e):      # 灯光贴图（分辨率减半）、反射探针，以及烘焙时各房间的灯光设置：网页据此折算调灯倍数
     for g,s_ in SZ.items():
-        p=f'{SD}{g}L_{s_//2}_dn.exr'
-        if os.path.exists(p): e['tex']['lamp_'+g]=tex('lamp_'+g,load(p))
+        p=[f'{SD}{g}L_{n}_dn.exr' for n in (s_,s_//2)]; q=next((x for x in p if os.path.exists(x)),None)
+        if q: x=seam(g,load(q)); e['tex']['lamp_'+g]=tex('lamp_'+g,cv2.resize(x,(s_//2,s_//2),interpolation=cv2.INTER_AREA) if q==p[0] else x)
     for p in e['probes']: n=p['tex']; x=np.clip(load(f'{SD}{n}L.exr'),0,60); e['tex'][n+'_lamp']=tex(n+'_lamp',np.roll(x,-x.shape[1]//4,1)[::-1].copy(),False)
     for n,v in FC.get('light',{}).items():      # 灯光基准值写在配置里：烘焙亮度不随网页滑块变化，不能取项目当时的值
         if n in e['rooms']: e['rooms'][n]['light']=v
@@ -73,7 +84,7 @@ if '--maps' not in sys.argv:
         if os.path.exists(W+g+'.glb'): glb(g)
 for g,s in SZ.items():
     p=f'{SD}{g}{Y}_{LZ[g] if LIVE else s}_dn.exr'
-    if os.path.exists(p): T[g]=tex('lm_'+g,load(p))
+    if os.path.exists(p): T[g]=tex('lm_'+g,seam(g,load(p)))
 N=64
 PR=list(FC.get('probes') or [f'probe_{k}' for k in range(len(FC['rooms']))])
 for n in PR: x=np.clip(load(f'{SD}{n}{Y}.exr'),0,60); T[n]=tex(n,np.roll(x,-x.shape[1]//4,1)[::-1].copy(),False)

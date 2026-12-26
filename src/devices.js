@@ -30,7 +30,7 @@ function shell(g,r,h,y,from,len,color,thick=.025) {
   return out
 }
 function drape(g,width,h,z,sheer) {
-  const mat=new T.MeshStandardMaterial({color:sheer?0xfff7eb:0x948374,roughness:1,side:T.DoubleSide,transparent:sheer,opacity:sheer?.46:1})
+  const mat=new T.MeshStandardMaterial({color:sheer?0xfff7eb:0xe0d5c4,roughness:1,side:T.DoubleSide,transparent:sheer,opacity:sheer?.46:1})
   const folds=[-1,1].map(sign=>{
     const geo=new T.PlaneGeometry(width/2,h,96,1)
     const pos=geo.attributes.position
@@ -162,7 +162,7 @@ export function devices({scene,p,rooms,nav,stops,settings,doors,act,itemHolders}
     for(const key of ['sheer','curtain']) {
       const rail=group(g,[0,0])
       target(rail,r,key,key==='sheer'?'纱帘':'布帘')
-      animate(()=>t[key],drape(rail,o.width+.14,h,key==='sheer'?.04:.12,key==='sheer'))
+      animate(()=>t[key],drape(rail,o.width+.14,h,key==='sheer'?.04:.2,key==='sheer'))
       curtains.push(...rail.children)
     }
   }

@@ -1655,6 +1655,8 @@ def build_from_project(project_path: str, output_blend: str, export_glb: str = N
         wt = float(cw.get("thickness", 0.12))
         welev = float(cw.get("elevation", 0.0))
         wlv = int(cw.get("level", 1))
+        # 门头墙悬在半空，下沿不加踢脚线。
+        hanging = all(abs(welev - float(r.get("elevation", 0.0))) > 0.05 for r in project["rooms"] if int(r.get("level", 1)) == wlv)
         lv_tag = f"B{abs(wlv)}" if wlv < 0 else f"{wlv}F"
         col_lv = ensure_collection(f"RC_Level_{lv_tag}", col_arch)
         ux, uz = (bx - ax) / length, (bz - az) / length
@@ -1689,13 +1691,13 @@ def build_from_project(project_path: str, output_blend: str, export_glb: str = N
             if s > cursor + 1e-4:
                 cw_box(f"seg{oi}", cursor, s, 0.0, wh, eff_t, wmat)
                 if not is_glass:
-                    cw_box(f"base{oi}", cursor, s, 0.0, 0.06, wt + 0.012, palette["brass"])
+                    hanging or cw_box(f"base{oi}", cursor, s, 0.0, 0.06, wt + 0.012, palette["brass"])
             sill = float(op.get("sill", 0.85 if op.get("kind") == "window" else 0.0))
             top = min(wh, sill + float(op.get("height", 2.2)))
             if sill > 1e-4:
                 cw_box(f"sill{oi}", s, e, 0.0, sill, eff_t, wmat)
                 if not is_glass:
-                    cw_box(f"sbase{oi}", s, e, 0.0, 0.06, wt + 0.012, palette["brass"])
+                    hanging or cw_box(f"sbase{oi}", s, e, 0.0, 0.06, wt + 0.012, palette["brass"])
             if top < wh - 1e-4:
                 cw_box(f"lintel{oi}", s, e, top, wh, eff_t, wmat)
             ft = max(0.04, eff_t * 1.12)
@@ -1731,7 +1733,7 @@ def build_from_project(project_path: str, output_blend: str, export_glb: str = N
         if cursor < length - 1e-4:
             cw_box("tail", cursor, length, 0.0, wh, eff_t, wmat)
             if not is_glass:
-                cw_box("base_tail", cursor, length, 0.0, 0.06, wt + 0.012, palette["brass"])
+                hanging or cw_box("base_tail", cursor, length, 0.0, 0.06, wt + 0.012, palette["brass"])
         total_walls += 1
 
     imported_items, slot_items, furnished_rooms = build_items(project, assets_dir, mats, palette, col_furniture)

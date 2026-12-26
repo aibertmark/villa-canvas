@@ -155,7 +155,8 @@ export async function bakeInCloud(root, zone, { gpu, keep = false, minutes = 180
     if (session && !(await run(['sessions'], 60000)).stdout.includes(`[${session.name}]`)) session = null
     if (!session) await timed('申请 GPU', async () => {
       // A paid plan does not guarantee a GPU. A T4 is slower and cheaper; its large-memory shape has the CPU cores the other steps need.
-      const wanted = gpu || cfg.colabGpu, shapes = [[wanted], ...(wanted === 'T4' ? [] : [['T4']])].flatMap(([g]) => g === 'T4' ? [[g, '--high-mem'], [g]] : [[g]])
+      // Several kinds may be named in order of preference, such as A100,L4.
+      const wanted = (gpu || cfg.colabGpu).split(','), shapes = [...new Set([...wanted, 'T4'])].map(g => [g]).flatMap(([g]) => g === 'T4' ? [[g, '--high-mem'], [g]] : [[g]])
       for (const [i, [kind, ...more]] of shapes.entries()) {
         const name = 'photo_' + randomUUID().slice(0, 8)
         session = { name, gpu: kind, startedAt: new Date().toISOString() }
