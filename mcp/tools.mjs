@@ -99,6 +99,14 @@ const voidShape = z.strictObject({ id: text(48, '洞口 ID').optional(), name: t
 const housingShape = z.strictObject({ use: choice(Object.keys(checks), Object.entries(checks).map(([k, v]) => k + ' ' + v[0]).join('，')),
   area: number(0, 100000, '使用面积，平方米').optional(), width: mm('净宽').optional(), sill: mm('门槛高').optional(), delta: mm('内外高差').optional(), source: text(100, '测量依据').optional() })
 
+/** 每个房间只有一个默认进房视角。 */
+function setEntry(p, cam, on) {
+  if (!on) { delete cam.entry; return }
+  if (!cam.room) throw Error('默认进房视角须指定所属房间 room。')
+  for (const c of p.cameras) if (c !== cam && c.room === cam.room) delete c.entry
+  cam.entry = true
+}
+
 const geometryKeys = ['contour', 'width', 'depth', 'height', 'elevation', 'level']
 
 function reshape(p, room, args) {
@@ -113,6 +121,7 @@ function reshape(p, room, args) {
       const at = i => args.wallMap[i]
       if (room.openings) room.openings = room.openings.filter(o => at(o.wall) >= 0).map(o => ({ ...o, wall: at(o.wall) }))
       if (room.openWalls) room.openWalls = [...new Set(room.openWalls.map(at).filter(i => i >= 0))]
+      if (room.ceiling?.bare) room.ceiling.bare = [...new Set(room.ceiling.bare.map(at).filter(i => i >= 0))]
       if (room.wallFinishes) room.wallFinishes = Object.fromEntries(Object.entries(room.wallFinishes).filter(([k]) => at(k) >= 0).map(([k, m]) => [at(k), m]))
     }
     room.contour = args.contour
@@ -569,6 +578,7 @@ export function createTools(store) {
       texture: text(120, 'private/assets 内已有的图片文件名').optional(), roughness: number(0, 1, '粗糙度').optional(), metalness: number(0, 1, '金属度').optional(), bumpScale: number(0, .2, '凹凸').optional(),
       tileMeters: number(.05, 20, '纹理重复周期，米').optional(), grainAngle: number(-360, 360, '纹理方向，度').optional(),
       ceiling: choice(['floating', 'flat'], '悬浮边吊（藏光，见光不见灯）或平顶').optional(), edgeWidth: number(.15, 1.5, '边吊宽，米，默认 ' + ceilingDefaults.width).optional(), drop: number(.12, .8, '下挂高度，米，默认 ' + ceilingDefaults.drop).optional(),
+      bareWalls: z.array(int(0, 63, '墙下标')).max(64).describe('不做边吊的墙，完整列表，空数组恢复全部。边吊在这些墙的墙面处齐平收口，须只指定一个房间').optional(), slot: number(0, 2, '凹进去的窄段，两条边吊之间的空当窄于此值时做整块平吊，米，默认 0.3').optional(),
       lighting: choice(['day', 'night'], '昼夜').optional(), kelvin: int(2000, 6500, '色温 K').optional(), to: choice(['A', 'B'], '目标方案').optional(),
       facade: choice(['on', 'off'], '外立面开关：on 生成外墙面层、勒脚、门窗套与坡屋顶，off 移除').optional(),
       facadeWall: hexColor('外墙涂料色').optional(), facadeStone: hexColor('毛石勒脚色').optional(), facadeTrim: hexColor('门窗套色').optional(),
@@ -616,11 +626,16 @@ export function createTools(store) {
           return { lighting: p.lighting, kelvin }
         })
       } },
-      set_ceiling: { about: '设置吊顶。悬浮边吊把灯带藏在翻边内，不显示灯具。庭院与露台不受影响。', need: ['ceiling'], may: ['rooms', 'edgeWidth', 'drop'], run: args => edit(args, p => {
+      set_ceiling: { about: '设置吊顶。悬浮边吊把灯带藏在翻边内，不显示灯具。庭院与露台不受影响。', need: ['ceiling'], may: ['rooms', 'edgeWidth', 'drop', 'bareWalls', 'slot'], run: args => edit(args, p => {
         const rooms = pickRooms(p, args.rooms).filter(r => !['courtyard', 'terrace'].includes(r.kind))
+        if (args.bareWalls) {
+          if (args.rooms?.length !== 1) throw Error('bareWalls 按墙下标记录，请用 rooms 只指定一个房间。')
+          if (args.bareWalls.some(i => i >= roomContour(rooms[0]).length)) throw Error('墙下标超出范围。')
+        }
         for (const r of rooms) {
           if (args.ceiling === 'flat') delete r.ceiling
-          else r.ceiling = { ...ceilingDefaults, ...r.ceiling, ...(args.edgeWidth ? { width: args.edgeWidth } : {}), ...(args.drop ? { drop: args.drop } : {}) }
+          else r.ceiling = { ...ceilingDefaults, ...r.ceiling, ...(args.edgeWidth ? { width: args.edgeWidth } : {}), ...(args.drop ? { drop: args.drop } : {}), ...(args.slot !== undefined ? { slot: args.slot } : {}), ...(args.bareWalls ? { bare: args.bareWalls } : {}) }
+          if (r.ceiling?.bare && !r.ceiling.bare.length) delete r.ceiling.bare
         }
         return { rooms: rooms.map(r => r.id), clearHeights: Object.fromEntries(rooms.map(r => [r.id, round(r.height - (r.ceiling?.drop || 0), 2)])) }
       }) },
@@ -1046,7 +1061,7 @@ export function createTools(store) {
       baseJob: text(64, '局部试渲对应的整图任务 ID，便于对照').optional(),
       sceneCheck: flag('asset_qa 是否用 Blender 检查场景，默认 true；false 只查文件').optional(),
       confirmCloud: flag('云端后端与 AI 精修必填。确认用户同意上传场景或图片并可能产生费用').optional(), job: text(64, '任务 ID').optional(), waitSeconds: int(0, 45, '等待任务结束的秒数').optional(),
-      position: point3('机位位置').optional(), target: point3('机位看向的点').optional(), name: text(80, '机位名称').optional(), fov: number(15, 120, '视角，度').optional(),
+      position: point3('机位位置').optional(), target: point3('机位看向的点').optional(), name: text(80, '机位名称').optional(), fov: number(15, 120, '视角，度').optional(), entry: flag('设为该房间的默认进房视角：漫游进入房间时站在机位处，朝看向点。每间一个，false 取消').optional(),
       hdri: text(100, 'private/assets 内的 .hdr/.exr 文件名，none 为清除').optional(), hdriStrength: number(.05, 10, '环境光强度').optional(),
       sourceFile: text(160, 'private/renders 内的渲染图文件名').optional(),
       referenceAssets: z.array(text(100, 'private/assets 内的参考图文件名')).min(1).max(3).describe('风格参考图，最多 3 张，可先用 import_asset 导入实景照片').optional(),
@@ -1124,18 +1139,20 @@ export function createTools(store) {
         return {rooms:[...ids],samples,bakeSize:args.bakeSize??2048,baked:!args.dryRun}
       })},
       list_cameras: { about: '列出全部渲染机位。', may: ['scheme'], run: async ({ scheme }) => ({ cameras: ((await store.view(scheme)).project.cameras || []).map(c => ({ id: c.id, name: c.name, room: c.room, position: c.position, target: c.target, fov: c.fov })) }) },
-      add_camera: { about: '按指定位置与看向点新建机位，相当于在查看器中保存当前视角。', need: ['position', 'target'], may: ['name', 'room', 'fov', 'camera', 'scheme', 'dryRun'], run: args => edit(args, p => {
+      add_camera: { about: '按指定位置与看向点新建机位，相当于在查看器中保存当前视角。', need: ['position', 'target'], may: ['name', 'room', 'fov', 'camera', 'entry', 'scheme', 'dryRun'], run: args => edit(args, p => {
         p.cameras ??= []
         const id = args.camera || 'cam_custom_' + randomUUID().slice(0, 6)
         if (p.cameras.some(c => c.id === id)) throw Error('机位 ID 已存在：' + id)
         const cam = { id, name: args.name || '自定义视角 ' + (p.cameras.length + 1), position: args.position, target: args.target, ...(args.fov ? { fov: args.fov } : {}), ...(args.room ? { room: findRoom(p, args.room).id } : {}) }
         p.cameras.push(cam)
+        setEntry(p, cam, args.entry)
         return { camera: cam }
       }) },
-      update_camera: { about: '修改机位名称、位置、看向点、视角或所属房间。', need: ['camera'], may: ['name', 'position', 'target', 'fov', 'room', 'scheme', 'dryRun'], run: args => edit(args, p => {
+      update_camera: { about: '修改机位名称、位置、看向点、视角或所属房间。', need: ['camera'], may: ['name', 'position', 'target', 'fov', 'room', 'entry', 'scheme', 'dryRun'], run: args => edit(args, p => {
         const cam = find(p.cameras || [], args.camera, '机位')
         assign(cam, args, ['name', 'position', 'target', 'fov'])
         if (args.room) cam.room = findRoom(p, args.room).id
+        setEntry(p, cam, args.entry ?? cam.entry)
         return { camera: cam }
       }) },
       delete_camera: { about: '删除机位。', need: ['camera'], may: ['scheme', 'dryRun'], run: args => edit(args, p => {

@@ -634,6 +634,15 @@ test('原始结构基准、机位、环境光、复核资料、导入素材与�
   const cam = (await call('rc_blender_and_render', { action: 'add_camera', position: [1, 1.6, 1], target: [3, 1.2, 3], name: '客厅对角', room: 'parlor', fov: 55 })).camera
   await call('rc_blender_and_render', { action: 'update_camera', camera: cam.id, name: '客厅对角 二' })
   assert.ok((await call('rc_blender_and_render', { action: 'list_cameras' })).cameras.some(c => c.id === cam.id && c.name === '客厅对角 二'))
+  // 默认进房视角每间只有一个。
+  await call('rc_blender_and_render', { action: 'update_camera', camera: cam.id, entry: true })
+  const next = (await call('rc_blender_and_render', { action: 'add_camera', position: [1, 1.6, 1], target: [2, 1.2, 3], room: 'parlor', entry: true })).camera
+  assert.deepEqual((await disk(root)).cameras.filter(c => c.entry).map(c => c.id), [next.id])
+  await call('rc_blender_and_render', { action: 'delete_camera', camera: next.id })
+  // 单间吊顶：指定不做边吊的墙。
+  await call('rc_set_style_and_lighting', { action: 'set_ceiling', ceiling: 'floating', rooms: ['parlor'], bareWalls: [1], slot: .6 })
+  assert.deepEqual((await disk(root)).rooms.find(r => r.id === 'parlor').ceiling.bare, [1])
+  await fails('rc_set_style_and_lighting', { action: 'set_ceiling', ceiling: 'floating', bareWalls: [1] }, /只指定一个房间/)
   await call('rc_blender_and_render', { action: 'delete_camera', camera: cam.id })
   assert.ok(!(await disk(root)).cameras?.some(c => c.id === cam.id))
   // 环境光强度与清除。

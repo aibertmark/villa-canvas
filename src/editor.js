@@ -443,6 +443,7 @@ export function createEditor({ getProject, getRoom, setRoom, getLevel = () => 1,
       }
       room.openWalls = [...new Set(nextOpen)].sort((a, b) => a - b)
     }
+    if (room.ceiling?.bare) room.ceiling.bare = room.ceiling.bare.flatMap(i => i === wallIndex ? [i, i + 1] : i > wallIndex ? i + 1 : i)
     project.version = 2
     room.contour = nextContour
     delete room.x; delete room.z; delete room.width; delete room.depth
