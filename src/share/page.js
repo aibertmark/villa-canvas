@@ -18,10 +18,10 @@ async function open() {
   }
   const res = await fetch(asset('project.json'))
   if (!res.ok) throw Error('资料载入失败')
-  const project = await res.json(), { title, bytes, first = Object.keys(bytes), start: room, sun: sunny } = project.share
+  const project = await res.json(), { title, bytes, first = Object.keys(bytes), start: room, sun: sunny, floors = {} } = project.share
   const sum = names => names.reduce((n, name) => n + (bytes[name] || 0), 0), mb = n => Math.round(n / 1e6), total = sum(Object.keys(bytes)), entry = sum(first), startName = project.rooms.find(r => r.id === room)?.name || '房间'
   document.title = $('title').textContent = title
-  $('facts').textContent = `${project.rooms.length} 个空间，先载入约 ${mb(entry)} MB 即可进入，${total - entry > 1e6 ? `参观时在后台再载入约 ${mb(total - entry)} MB，` : ''}建议连接无线网络。`
+  $('facts').textContent = `${project.rooms.length} 个空间，先载入约 ${mb(entry)} MB 即可进入，${total - entry > 1e6 ? `参观时再载入约 ${mb(total - entry)} MB，` : ''}建议连接无线网络。`
   let scene
   const got = new Set()
   let arrived = () => {}
@@ -52,10 +52,11 @@ async function open() {
     let inside = false
     arrived = () => {
       // 最细一层光影图只是锦上添花，手机不取，不算进进度。
-      const want = inside ? Object.keys(bytes).filter(f => !f.endsWith('_fine.bin')) : first, all = sum(want), now = sum(want.filter(f => got.has(f)))
+      // 每层走到时才下载，进度只算所在的这一层。
+      const floor = floors[tour.querySelector('.rt-top select')?.value], want = inside ? Object.keys(bytes).filter(f => !f.endsWith('_fine.bin') && (!floor || f.startsWith(`photo/${floor}_`))) : first, all = sum(want), now = sum(want.filter(f => got.has(f)))
       bar.max = all
       bar.value = now
-      if (box.dataset.done !== '') text.textContent = now >= all ? '正在准备画面…' : inside ? `这个房间还在载入，全部进度 ${mb(now)} / ${mb(all)} MB` : `正在载入${startName} ${mb(now)} / ${mb(all)} MB`
+      if (box.dataset.done !== '') text.textContent = now >= all ? '正在准备画面…' : inside ? `这个房间还在载入，已载入 ${mb(now)} / ${mb(all)} MB` : `正在载入${startName} ${mb(now)} / ${mb(all)} MB`
       rest.textContent = inside && now < all && box.dataset.done === '' ? `其余房间正在后台载入 ${Math.floor(now / all * 100)}%` : ''
     }
     arrived()

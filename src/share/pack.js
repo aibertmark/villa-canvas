@@ -7,7 +7,7 @@ import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { createGunzip, createGzip, gzipSync } from 'node:zlib'
 import { cloneFiles } from '../../server/files.mjs'
-import { roomArea } from '../geometry.js'
+import { contourWalls, roomArea, roomContour, roomLevel } from '../geometry.js'
 import { spokenName } from '../narration.js'
 import { programFiles, securityHeaders } from '../../server/web.mjs'
 import { clientOf, hubOf } from '../clients.js'
@@ -24,8 +24,22 @@ const opening = (o, at, n) => ({ ...only(o, OPENING), id: `${at + 1}-${n + 1}`, 
 // 踏步、平台和贴地物决定哪里能走，这几个词要留下，其余名称一律换成“陈设”。
 const footing = /错层踏步|入户平台|地毯|草坪|汀步|铺装/
 
-// 从最大的室内房间开始参观，不从卫生间或院子开始。
+// 没有前院时，从最大的室内房间开始参观，不从卫生间或院子开始。
 const first = rooms => rooms.toSorted((a, b) => ['bath', 'courtyard', 'terrace'].includes(a.kind) - ['bath', 'courtyard', 'terrace'].includes(b.kind) || roomArea(b) - roomArea(a))[0]
+
+/** 有带院门的前院时，从院门内开始，面朝入户门。没有就返回 null。at、look 为平面坐标。 */
+export function arrival(rooms) {
+  const center = (r, o) => { const w = contourWalls(roomContour(r)).find(w => w.index === o.wall); return w && { spot: [0, 1].map(k => w.a[k] + w.dir[k] * (o.offset + o.width / 2)), inward: w.inward } }
+  const doors = r => (r.openings || []).filter(o => o.kind === 'door' && o.swing !== 'none').map(o => center(r, o)).filter(Boolean)
+  for (const yard of rooms.filter(r => r.kind === 'courtyard' && roomLevel(r) === 1)) {
+    const [gate] = doors(yard), edges = contourWalls(roomContour(yard))
+    // 入户门开在室内房间上，位置落在院子的边线上。
+    const onEdge = ([x, z]) => edges.some(w => { const [u, v] = [x - w.a[0], z - w.a[1]], t = u * w.dir[0] + v * w.dir[1]; return t > 0 && t < w.length && Math.abs(u * w.inward[0] + v * w.inward[1]) < .3 })
+    const front = gate && rooms.filter(r => !['courtyard', 'terrace'].includes(r.kind) && roomLevel(r) === 1).flatMap(doors).find(d => onEdge(d.spot))
+    if (front) return { start: yard.id, view: { at: gate.spot.map((v, k) => v + gate.inward[k] * .9), look: front.spot } }
+  }
+  return null
+}
 
 /** 客户页面需要的项目资料。 */
 export function clientProject(project, rooms, { title, sun = false }) {
@@ -42,7 +56,7 @@ export function clientProject(project, rooms, { title, sun = false }) {
     items: (project.items || []).filter(i => rooms.has(i.room)).map((i, n) => ({ ...only(i, 'room position rotation scale size'), id: 'i' + n, name: i.name?.match(footing)?.[0] || '陈设' })),
     render: { layout: structuredClone(project.render?.layout || {}) },
     experience: { night: false, show: true },
-    share: { title, sun, start: first(kept).id }
+    share: { title, sun, ...(arrival(kept) || { start: first(kept).id }) }
   }
 }
 
@@ -168,7 +182,8 @@ export async function packShare(root, { zones, title = '设计方案', days, sun
       if (layer !== null && set.lm && set.groups) {
         const made = await compactSet(shown, { start: client.share.start, layer, convert, read: f => readFile(path.join(photo, f)), clean: d => plainGlb(d, keep), put: (n, d) => { if (files[base + 'photo/' + n] !== undefined) throw Error('文件重名：' + n); return put('photo/' + n, d) } })
         out.push(made.set)
-        first.push(...made.first.map(n => 'photo/' + n))
+        // 其他楼层走到时才下载，不算进门前要等的。
+        if (client.share.start in set.rooms) first.push(...made.first.map(n => 'photo/' + n))
         say(`${set.id} 已压缩`)
         continue
       }
@@ -182,6 +197,7 @@ export async function packShare(root, { zones, title = '设计方案', days, sun
     }
     await share(manifest.lut.file)
     await put('photo/manifest.json', JSON.stringify({ version: manifest.version, lut: manifest.lut, sets: out }), true)
+    client.share.floors = Object.fromEntries(sets.flatMap(s => Object.keys(s.rooms).map(r => [r, s.id])))
     client.share.bytes = Object.fromEntries(await Promise.all(Object.keys(files).filter(f => f.startsWith(base + 'photo/')).map(async f => [f.slice(base.length), (await stat(path.join(home, f))).size])))
     // 进门前要等的文件；没有分批时就是全部。
     client.share.first = first.length === 0 || out.some(s => !s.packed) ? Object.keys(client.share.bytes) : ['photo/' + manifest.lut.file, ...first]

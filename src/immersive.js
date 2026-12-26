@@ -144,7 +144,10 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
   setShow()
   for(const [key,e] of itemHolders) if(e.cabinet&&!!e.cabinet.target!==!!doors['cab:'+key]) toggleCabinet(key)
   function spawn(r,near) {return nav.spawn(r,near)}
+  // 分享包里写明的到访位置：从院门内望向入户门。
+  const arrival=r=>r.id===p.share?.start&&p.share.view
   const entrance=r=>{
+    if(arrival(r)) return arrival(r).at
     const b=roomBounds(r)
     const tv=p.items.find(i=>i.room===r.id&&/电视|tv/i.test(i.name))
     return tv?[b.x+b.width-tv.position[0],b.z+b.depth-tv.position[2]]:undefined
@@ -165,6 +168,7 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
   let base=roomElevation(room)
   const forward=(from,to)=>Math.atan2(from[0]-to[0],from[1]-to[1])
   function faceRoom() {
+    if(arrival(room)) {yaw=forward(pos,arrival(room).look);pitch=-.02;return}
     const b=roomBounds(room),center=[b.x+b.width/2,b.z+b.depth/2]
     const tv=p.items.find(i=>i.room===room.id&&/电视|tv/i.test(i.name))
     yaw=forward(pos,tv?[b.x+tv.position[0],b.z+tv.position[2]]:center)
