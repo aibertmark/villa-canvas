@@ -175,6 +175,13 @@ export function builtInMotion(item,part) {
     return {pivot:[x-.2,y,d/2],axis:'y',angle:-1.6}
   }
 }
+/** 模型里按名称标出的零件，返回各自在模型坐标中的包围盒。spout_1 出水口、drain_1 落水处、burner_1 灶眼、hood_light 烟机照明。 */
+function marks(g,name) {
+  g.updateMatrixWorld(true)
+  const inside=new T.Matrix4().copy(g.matrixWorld).invert(),found=[]
+  g.traverse(o=>{if(new RegExp('^'+name+'(_\\d+)?$').test(o.name)) found.push(o)})
+  return found.sort((a,b)=>a.name.localeCompare(b.name)).map(o=>new T.Box3().setFromObject(o).applyMatrix4(inside))
+}
 // Where water leaves the real model, in item coordinates: [x, y, z, fall]. Falls back to the drawn-in shape.
 function outlets(g,item,type) {
   const [w,h,d]=item.size||[.9,.8,.9],sink=/水槽/.test(item.name)
@@ -182,6 +189,8 @@ function outlets(g,item,type) {
   g.updateMatrixWorld(true)
   const inside=new T.Matrix4().copy(g.matrixWorld).invert()
   const at=name=>{const o=g.getObjectByName(name);return o&&new T.Box3().setFromObject(o).applyMatrix4(inside)}
+  const spouts=marks(g,'spout'),drains=marks(g,'drain')
+  if(spouts.length) return spouts.map((b,i)=>[(b.min.x+b.max.x)/2,b.min.y,(b.min.z+b.max.z)/2,Math.max(.03,b.min.y-(drains[i]?.max.y??b.min.y-.12))])
   const tip=at('tip'),tap=at('FAUCET'),brass=at('brass')
   if(tip) return [[(tip.min.x+tip.max.x)/2,tip.min.y+.004,(tip.min.z+tip.max.z)/2,sink?tip.min.y-h:.19]]
   if(tap) return [-1,1].map(s=>[s*(tap.max.x-.02),1.006,-.068,.13])
@@ -229,13 +238,13 @@ export function builtInEffects(g,item,moving) {
   }
   if(type==='hob') {
     // 每个灶眼一圈蓝色火苗，顶端偏橙，强度随火力变化。
-    const real=!!g.getObjectByName('burner_cap'),burners=real?[-.293,.293]:/灶台/.test(item.name)?[-.2,.2]:[-w*.25,w*.25],top=real?h+.034:/灶台/.test(item.name)?h+.036:h+.026
+    const real=!!g.getObjectByName('burner_cap'),own=marks(g,'burner'),burners=own.length?own.map(b=>(b.min.x+b.max.x)/2):real?[-.293,.293]:/灶台/.test(item.name)?[-.2,.2]:[-w*.25,w*.25],top=own.length?own[0].max.y-.006:real?h+.034:/灶台/.test(item.name)?h+.036:h+.026
     const flame=new T.MeshBasicMaterial({color:0x4f8dff,transparent:true,opacity:.85,depthWrite:false})
     const tip=new T.MeshBasicMaterial({color:0xff9a3c,transparent:true,opacity:.75,depthWrite:false})
     const light=new T.PointLight(0x6f9bff,0,1.2,2)
-    light.position.set(0,top+.12,.01);g.add(light);glows.set(light,{gain:.05})
+    light.position.set(burners.reduce((n,x)=>n+x,0)/burners.length,top+.12,.01);g.add(light);glows.set(light,{gain:.05})
     for(const x of burners) {
-      const fire=group(g,x,top,real?-.129:/灶台/.test(item.name)?.01:0)
+      const fire=group(g,x,top,own.length?(own[0].min.z+own[0].max.z)/2:real?-.129:/灶台/.test(item.name)?.01:0)
       for(let i=0;i<14;i++) {
         const a=i/14*Math.PI*2,tongue=group(fire,Math.cos(a)*.055,0,Math.sin(a)*.055)
         const blue=new T.Mesh(new T.ConeGeometry(.009,.04,6),flame);blue.position.y=.02;tongue.add(blue)
@@ -258,10 +267,11 @@ export function builtInEffects(g,item,moving) {
     // 柜底常亮灯带不受影响，另在吸风面板下加一块照明面。
     const hood=/灶台|油烟机/.test(item.name)&&w>1.2?Math.min(.9,w*.45):w
     const panel=new T.Mesh(new T.BoxGeometry(hood-.2,.004,Math.max(.06,d-.2)),new T.MeshStandardMaterial({color:0x2a2522,emissive:0,roughness:.4}))
-    panel.position.set(0,-.012,0);g.add(panel)
+    const at=marks(g,'hood_light')[0],cx=at?(at.min.x+at.max.x)/2:0
+    panel.position.set(cx,-.012,0);g.add(panel)
     animations.push(s=>panel.material.emissive.setHex(s.power?0xfff1d6:0).multiplyScalar(s.level/60))
     const lamp=new T.SpotLight(0xfff1d6,0,1.6,Math.PI/3,.6,1.5)
-    lamp.position.set(0,-.02,0);lamp.target.position.set(0,-1,0);g.add(lamp,lamp.target);glows.set(lamp,{gain:.16,down:1})
+    lamp.position.set(cx,-.02,0);lamp.target.position.set(cx,-1,0);g.add(lamp,lamp.target);glows.set(lamp,{gain:.16,down:1})
     effect(panel)
     animations.push(s=>{lamp.intensity=s.power?s.level*.03:0})
   }

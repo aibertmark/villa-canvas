@@ -31,7 +31,7 @@ for m in list(bpy.data.materials):
         r=next((x for x in m.node_tree.nodes if x.type=='VALTORGB'),None); cs=[np.array(e.color[:3]) for e in r.color_ramp.elements] if r else None; pb=bsdf(m); c=np.array(pb.inputs['Base Color'].default_value[:3]); ro=pb.inputs['Roughness'].default_value; me=pb.inputs['Metallic'].default_value
         ti=next((x.image for x in m.node_tree.nodes if x.type=='TEX_IMAGE' and x.image and x.name!='BAKE'),None)
         if base in('PR_胡桃木','PR_洞石'):
-            g=np.array((.92,.80,.70)) if '胡桃' in n else np.ones(3); a,b=texmul(base,ti,g,2.); SC[n]=1/(1.3 if '胡桃' in n else 1.4); simple(m,'BX',colimg=a,nor=b,rough=ro,ns=.35)
+            wood='胡桃' in n; g=np.array(m['gain'][:] if 'gain' in m else (.92,.80,.70) if wood else (1,1,1)); a,b=texmul(base,ti,g,2.); SC[n]=1/m.get('tile',1.3 if wood else 1.4); simple(m,'BX',colimg=a,nor=b,rough=ro,ns=.35)
         elif any(t in n for t in('圈圈绒','陶土绒','橄榄绒','沙色织物','羊绒')):
             q='圈圈' if '圈圈' in n else '织' if '织' in n else '绒'; nr,v=TX[q]; col=(cs[0]+cs[-1])/2; a=img('c_'+n,ts(col*v[...,None])); SC[n]=1/.42; simple(m,'BX',colimg=a,nor=nr,rough=.95,ns=1.)
         elif '绒毛' in n: pass

@@ -234,7 +234,7 @@ export function stairParts(core) {
         if (gap > .01) {
           const corner = (u, w, drop) => { const [x, y, z] = on(u, w); return [x, y - drop, z] }, sides = [half * dir, face], ends = [edge - depth, edge]
           quad(style.tread, ...[[0, 0], [1, 0], [1, 1], [0, 1]].map(([i, j]) => corner(ends[i], sides[j], 0)))
-          quad(style.tread, ...[[0, 0], [1, 0], [1, 1], [0, 1]].map(([i, j]) => corner(ends[i], sides[j], .2)))
+          quad(style.tread, ...[[0, 0], [1, 0], [1, 1], [0, 1]].map(([i, j]) => corner(ends[i], sides[j], .195)))      // 略高于下一层的吊顶面，免得两层重叠
           quad('plaster', corner(ends[0], sides[0], 0), corner(ends[1], sides[0], 0), corner(ends[1], sides[0], .2), corner(ends[0], sides[0], .2))
         }
       }

@@ -1,5 +1,5 @@
 import {sceneModel} from './design.js'
-import {ceilingParts} from './ceiling.js'
+import {backedWalls,ceilingParts} from './ceiling.js'
 import {facadeBoxes,roofParts} from './facade.js'
 import {itemModel} from './models.js'
 import {stairCore,stairParts,containsWell} from './stair.js'
@@ -99,6 +99,7 @@ export function visualModel(p) {
     // The flight passes through the ceiling of every room it leaves.
     for(const r of model.rooms) if(leaving.has(roomLevel(r)) && containsWell(r,core.rect)) r._ceilingHoles=[{x:x0,z:z0,width:x1-x0,depth:z1-z0}]
   }
+  for(const r of model.rooms) if(r.ceiling && r.openWalls?.length) {const backed=backedWalls(r,model.rooms,p.walls);if(Object.keys(backed).length) r._backedWalls=backed}
   for(const r of model.rooms) if(r.ceiling) r._ceiling=ceilingParts(r,(p.wallThicknessMm||180)/2000)
   // 外立面盒体与坡屋顶三角面按房间挂载，楼层显隐与剖切随房间。
   const skin=facadeBoxes(model),roofs=roofParts(model)

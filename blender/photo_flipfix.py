@@ -42,6 +42,7 @@ L1=bake().copy(); flip(range(n)); L2=bake().copy(); turn=np.zeros(n,bool)
 for tag,pl in(('整件',WHOLE),('单面',FLAT)):
     if tag=='单面' and V: break
     A=np.bincount(pl,ar,N); (m1,k1),(m2,k2)=light(L1,pl),light(L2,pl); want=(k1>.5)&(m2>.004)&(m2>5*m1)&(A>(.002 if tag=='单面' else 0)); turn|=want[pl]; print('## 部件',tag,len(np.unique(pl)),'翻面',int(want.sum()),'面积 %.1f'%A[want].sum())
+if 'sound' in d.attributes: r=geti(d.attributes['sound'].data,'value',np.int32)>0; print('## 朝向已可靠，不翻：%d 面'%(turn&r).sum()); turn&=~r
 c=collections.Counter()
 for i in np.flatnonzero(turn): c[d.materials[mi[i]].name]+=float(ar[i])
 print('##',[(a,round(b,2)) for a,b in c.most_common(16)])
