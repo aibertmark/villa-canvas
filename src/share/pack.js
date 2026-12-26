@@ -47,7 +47,8 @@ export function clientProject(project, rooms, { title, sun = false }) {
   if (!kept.length) throw Error('没有可分享的房间。')
   const levels = new Set(kept.map(r => r.level))
   return {
-    version: 2, title, wallThicknessMm: project.wallThicknessMm, lighting: project.lighting, kelvin: project.kelvin, routes: [], cameras: [],
+    version: 2, title, wallThicknessMm: project.wallThicknessMm, lighting: project.lighting, kelvin: project.kelvin, routes: [],
+    cameras: (project.cameras || []).filter(c => c.entry && rooms.has(c.room)).map((c, i) => ({ id: 'view' + (i + 1), name: '进房视角 ' + (i + 1), ...only(c, 'room position target entry') })),
     rooms: kept.map((r, at) => ({ ...only(r, 'id kind level elevation x z width depth height finishes ceiling openWalls contour voids wallFinishes'), name: spokenName(r), customFurnished: true,
       openings: (r.openings || []).map((o, n) => opening(o, at, n)), ...(r.experience && { experience: only(r.experience, LAMPS) }) })),
     materials: project.materials.map((m, i) => ({ ...only(m, 'id surface color pattern roughness tileMeters grainAngle'), name: '材质 ' + (i + 1) })),

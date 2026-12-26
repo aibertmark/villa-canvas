@@ -160,3 +160,28 @@ test('边吊在洞口断开时端头垂直于墙', () => {
   const last = x => Math.max(...west.filter(p => Math.abs(p[0] - x) < 1e-6).map(p => p[1]))
   assert.ok(last(.09) > 2.8 && Math.abs(last(.09) - last(.69)) < 1e-6)
 })
+
+test('指定的墙不做边吊，边吊在墙面处齐平收口', () => {
+  // L 形房间凸进来的体块：东侧墙（下标 3）不绕边吊，北侧那条做到体块东墙面为止。
+  const low = r => { const { positions: p } = ceilingParts(r).find(v => v.material === 'plaster'), out = []
+    for (let i = 0; i < p.length; i += 3) if (Math.abs(p[i + 1] - 3.8) < 1e-9) out.push([p[i], p[i + 2]])
+    return out }
+  const beside = r => low(r).some(([x, z]) => x > 3.4 && x < 3.9 && z > 3.3 && z < 4.5)
+  assert.ok(beside(room()))
+  const bare = room({ ceiling: { type: 'floating', bare: [3] } })
+  assert.ok(!beside(bare))
+  assert.ok(Math.abs(Math.min(...low(bare).filter(([x, z]) => z > 2.4 && z < 2.92 && x > 3).map(([x]) => x)) - 3.91) < .02)
+})
+
+test('凹进去的窄段按 slot 决定做整块平吊', () => {
+  // 北侧凹位净宽 1.92 米，两条边吊之间剩 .52 米。
+  const shape = [[2, 0], [4.1, 0], [4.1, 4], [0, 4], [0, 1.6], [2, 1.6]]
+  const covered = slot => { const { positions: p } = ceilingParts(room({ contour: shape, ceiling: { type: 'floating', width: .7, drop: .3, ...(slot && { slot }) } })).find(v => v.material === 'plaster')
+    for (let i = 0; i < p.length; i += 9) if ([1, 4, 7].every(k => Math.abs(p[i + k] - 3.7) < 1e-9)) {
+      const t = [0, 3, 6].map(k => [p[i + k], p[i + k + 2]]), side = (a, b) => (b[0] - a[0]) * (1 - a[1]) - (b[1] - a[1]) * (3.05 - a[0]), v = [side(t[0], t[1]), side(t[1], t[2]), side(t[2], t[0])]
+      if (v.every(x => x > 1e-9) || v.every(x => x < -1e-9)) return true
+    }
+    return false }
+  assert.equal(covered(), false)
+  assert.equal(covered(.6), true)
+})

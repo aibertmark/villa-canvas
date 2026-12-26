@@ -9,6 +9,9 @@ const cornerRadius = .4
 /** 被洞口切断的边吊，沿墙不足这个长度（米）就不做。 */
 const shortRun = 2.2
 
+/** 凹进去的窄段，两条边吊之间剩下的空当窄于这个宽度（米）时做整块平吊。房间可用 ceiling.slot 另设。 */
+const slotWidth = .3
+
 /** 轮廓向内等距偏移，用于墙角斜接。 */
 export function inset(contour, distance) {
   const walls = contourWalls(contour), n = walls.length
@@ -67,7 +70,7 @@ export function backedWalls(room, rooms, partitions = []) {
 }
 
 /** 放不下两条边吊的死胡同窄段从轮廓上截掉，另做整块平吊。index 是截后各墙在原轮廓里的下标。 */
-function trimArms(contour, width, thickness, skip) {
+function trimArms(contour, width, thickness, slot, skip) {
   let points = contour, index = contour.map((_, i) => i)
   const arms = []
   for (let k = 0; k < points.length && points.length > 4; k++) {
@@ -77,7 +80,7 @@ function trimArms(contour, width, thickness, skip) {
     const same = (u, v) => u[0] * v[0] + u[1] * v[1] > .999
     // 两侧墙平行、尽头两角都朝里；短的一侧走完后接着的墙与截口在一条直线上。
     if (!same(after.dir, end.inward) || !same(before.dir, end.inward.map(v => -v)) || !same(next.dir, end.dir)) continue
-    if (end.length - 2 * thickness >= 2 * width + .3 || depth < width) continue
+    if (end.length - 2 * thickness >= 2 * width + slot || depth < width) continue
     const spot = (along, across) => [0, 1].map(i => end.a[i] + end.dir[i] * along + end.inward[i] * across)
     const [near, far, head] = [at(-1), at(1), k].map(i => skip.face(index[i]))
     const box = [spot(near, head), spot(end.length - far, head), spot(end.length - far, depth + thickness), spot(near, depth + thickness)]
@@ -113,9 +116,9 @@ export function ceilingParts(room, thickness = .09) {
   const reach = Math.min(.85, short - width - .05)
   const rings = { outer: 0, inner: width, lip: width - .018, led0: width - .11, led1: width - .07, wash0: width - .12, wash1: width + reach * .35, wash2: width + reach }
   const backed = room._backedWalls || {}, open = i => !!room.openWalls?.includes(i) && !(i in backed)
-  const { points: contour, index, arms } = trimArms(roomContour(room), width, thickness, { open, face: i => backed[i]?.far ?? thickness, blocked: box => holes.some(q => box.some(([x]) => x > q.x) && box.some(([x]) => x < q.x + q.width) && box.some(([, z]) => z > q.z) && box.some(([, z]) => z < q.z + q.depth)) })
+  const { points: contour, index, arms } = trimArms(roomContour(room), width, thickness, c.slot ?? slotWidth, { open, face: i => backed[i]?.far ?? thickness, blocked: box => holes.some(q => box.some(([x]) => x > q.x) && box.some(([x]) => x < q.x + q.width) && box.some(([, z]) => z > q.z) && box.some(([, z]) => z < q.z + q.depth)) })
   for (const box of arms) quad('plaster', [...box].reverse().map(([x, z]) => [x, bottom, z]))
-  const walls = contourWalls(contour), n = walls.length, lost = index.map(open)
+  const walls = contourWalls(contour), n = walls.length, lost = index.map(i => open(i) || !!c.bare?.includes(i))
   // 与去除的墙相接的一端：直着做到边线为止，斜切会在窄处打折，还会让风口悬空。
   // 墙有厚有薄时按最薄处贴边，否则薄的那段会漏出一条缝。
   const face = i => backed[index[i]]?.near ?? thickness

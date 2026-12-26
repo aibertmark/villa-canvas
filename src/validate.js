@@ -284,10 +284,15 @@ export function validateProject(value,{repair=false}={}) {
 
   const rooms = group(value.rooms, 'rooms', 1, 128, roomRequired, roomOptional, (room, at, previous) => {
     if(room.ceiling!==undefined) {
-      fields(room.ceiling,at+'.ceiling',['type'],['width','drop'])
+      fields(room.ceiling,at+'.ceiling',['type'],['width','drop','slot','bare'])
       choice(room.ceiling.type,at+'.ceiling.type',['floating'])
       if(room.ceiling.width!==undefined) range(room.ceiling.width,at+'.ceiling.width',.15,1.5)
       if(room.ceiling.drop!==undefined) range(room.ceiling.drop,at+'.ceiling.drop',.12,.8)
+      if(room.ceiling.slot!==undefined) range(room.ceiling.slot,at+'.ceiling.slot',0,2)
+      if(room.ceiling.bare!==undefined) {
+        list(room.ceiling.bare,at+'.ceiling.bare',0,64)
+        room.ceiling.bare.forEach((v,i)=>integer(v,at+'.ceiling.bare['+i+']',0,63))
+      }
     }
     experience(room.experience,at+'.experience',roomKeys)
     if(room.stylePreset!==undefined) choice(room.stylePreset,at+'.stylePreset',['theme_italian','theme_minimal','theme_wabi','theme_french'])
@@ -509,7 +514,8 @@ export function validateProject(value,{repair=false}={}) {
   }
 
   if (v2 && Object.hasOwn(value, 'cameras')) {
-    group(value.cameras, 'cameras', 0, 64, ['position', 'target'], ['room', 'fov'], (cam, at) => {
+    group(value.cameras, 'cameras', 0, 64, ['position', 'target'], ['room', 'fov', 'entry'], (cam, at) => {
+      if (Object.hasOwn(cam, 'entry') && (cam.entry !== true || !cam.room)) fail(at + '.entry', '只能为 true，且须指定所属房间')
       if (Object.hasOwn(cam, 'room') && !rooms.has(cam.room)) fail(at + '.room', '未找到引用的房间')
       vec(cam.position, at + '.position', 3, -1000, 1000, '，单位为米')
       vec(cam.target, at + '.target', 3, -1000, 1000, '，单位为米')

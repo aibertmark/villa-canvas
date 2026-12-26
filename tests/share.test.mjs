@@ -53,6 +53,10 @@ test('有带院门的前院时，从院门内开始，面朝入户门', () => {
   assert.equal(arrival([hall]), null)
   const { share } = clientProject({ ...project, rooms: [hall, yard], walls: [], items: [] }, new Set(['hall', 'yard']), { title: '方案' })
   assert.equal(share.start, 'yard'); assert.deepEqual(share.view.look, [1.5, 8])
+  // 只带走默认进房视角，机位名称不外传。
+  const view = { id: 'c1', name: secret, room: 'hall', position: [1, 1.5, 1], target: [3, 1.2, 4], fov: 60, entry: true }
+  const { cameras } = clientProject({ ...project, rooms: [hall, yard], walls: [], items: [], cameras: [view, { ...view, id: 'c2', entry: undefined }] }, new Set(['hall']), { title: '方案' })
+  assert.deepEqual(cameras, [{ id: 'view1', name: '进房视角 1', room: 'hall', position: [1, 1.5, 1], target: [3, 1.2, 4], entry: true }])
 })
 
 test('模型里的来源名称被去掉，画面数据不变', () => {

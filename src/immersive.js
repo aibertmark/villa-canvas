@@ -145,7 +145,14 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
   for(const [key,e] of itemHolders) if(e.cabinet&&!!e.cabinet.target!==!!doors['cab:'+key]) toggleCabinet(key)
   function spawn(r,near) {return nav.spawn(r,near)}
   // 分享包里写明的到访位置：从院门内望向入户门。
-  const arrival=r=>r.id===p.share?.start&&p.share.view
+  // 机位标了 entry 的，是这间房的默认进房视角。
+  const arrival=r=>{
+    if(r.id===p.share?.start&&p.share.view) return p.share.view
+    const c=p.cameras?.find(c=>c.entry&&c.room===r.id)
+    if(!c) return null
+    const run=Math.hypot(c.target[0]-c.position[0],c.target[2]-c.position[2])
+    return {at:[c.position[0],c.position[2]],look:[c.target[0],c.target[2]],pitch:clamp(Math.atan2(c.target[1]-roomElevation(r)-eye(r),run),-.6,.4)}
+  }
   const entrance=r=>{
     if(arrival(r)) return arrival(r).at
     const b=roomBounds(r)
@@ -168,7 +175,7 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
   let base=roomElevation(room)
   const forward=(from,to)=>Math.atan2(from[0]-to[0],from[1]-to[1])
   function faceRoom() {
-    if(arrival(room)) {yaw=forward(pos,arrival(room).look);pitch=-.02;return}
+    if(arrival(room)) {yaw=forward(pos,arrival(room).look);pitch=arrival(room).pitch??-.02;return}
     const b=roomBounds(room),center=[b.x+b.width/2,b.z+b.depth/2]
     const tv=p.items.find(i=>i.room===room.id&&/电视|tv/i.test(i.name))
     yaw=forward(pos,tv?[b.x+tv.position[0],b.z+tv.position[2]]:center)

@@ -99,7 +99,7 @@ private/
 | 房间 | `level` / `elevation` | 可选，多层/别墅支持：`level` 为楼层编号（`-5` 至 `50`，不含 `0`，如 `-1` 表示 B1、`2` 表示 2F）；`elevation` 为该房间底面世界标高（`-30` 至 `200` 米，默认 `0`）。上下楼层及双层挑空按垂直区间自动判重 |
 | 房间 | `openings` | 可选，墙体开口数组（最多 64 个）。每项含 `id`、`kind`（`door`/`window`/`archway`）、`wall`（墙段下标）、`offset`、`width`、`height`，可选 `sill`、`swing`（`in`/`out`/`left`/`right`/`out-right`（沿墙段终点侧铰链，向外开启）/`none`），窗另可选 `glass`（`clear`/`frosted`），门窗另可选 `top`（`flat` 平顶、`arch` 半圆拱，半径为洞宽一半，洞高须不小于半个洞宽加 0.3 m），门另可选 `leaf`（`wood` 木门、`iron` 铁艺对开、`glass` 玻璃推拉、`hidden` 隐形门，无框无拉手，饰面同所在墙面并与记录该门的一侧齐平；省略时无平开门扇或宽 1.55 m 以上为玻璃推拉，其余为木门） |
 | 项目 | `items` | 可选，独立家具/三维模型清单（最多 512 件）。每项含 `id`、`name`、`room`、`position`（房间局部米制坐标），可选 `asset`（`.glb`/`.gltf` 单文件名，最大 64 MiB）、`rotation`、`scale`、`size`、`source`（`blenderkit`/`polyhaven`/`local`/`procedural`）、`sourceId` |
-| 项目 | `cameras` | 可选，渲染机位清单（最多 64 个）。每项含 `id`、`name`、`position`、`target`，可选 `room`、`fov`（15–120°） |
+| 项目 | `cameras` | 可选，渲染机位清单（最多 64 个）。每项含 `id`、`name`、`position`、`target`，可选 `room`、`fov`（15–120°）、`entry`。`entry: true` 表示漫游进入 `room` 时默认站在这里、朝 `target` 看，每间一个 |
 | 项目 | `measurements` | 可选，平面标注（最多 500 条）。每项含 `id`、`a`、`b`（全局 `[x, z]`，米），可选 `level`、`label`（最多 40 字）。仅用于平面显示，不影响光照烘焙 |
 | 项目 | `floorplan` | 可选，平面底图与比例尺校准对象：`file`（支持 PNG/JPG/JPEG/WebP/PDF/DXF）、`pixelsPerMeter`，可选 `origin`、`rotation`、`opacity`、`widthPx`、`heightPx` |
 | 项目 | `render` | 可选，渲染偏好对象：可选 `backend`（`local-metal`/`modal`/`runpod`/`colab-cli`/`colab-drive`）、`engine`（`cycles`/`eevee`）、`samples`、`resolution`、`denoise`、`colabDriveDir`。`facadeMap` 由全屋 Drive 烘焙生成，含 `light`（PNG 光照图）、`model`（GLB 定位模型）、`size`（1024/2048/4096）、`range` 与 `signature`，签名与当前外壳不符时不加载 |
@@ -140,7 +140,7 @@ private/
 ### 吊顶与家具造型
 
 - 项目 `facade` 开启外立面，省略即不生成。可选 `wall`、`stone`、`trim`、`tile`、`rafter`（`#rrggbb`，外墙涂料、毛石勒脚、门窗套、陶土瓦、木椽），`roof`（`gable` 双坡或 `none`），`rail`（露台栏杆 `glass` 或 `iron`），`plinth`（一层勒脚高 0–1.5 m），`pitch`（屋面坡度 10–45°），`overhang`（出檐 0–1.2 m）。只覆盖地上楼层室内房间朝外的墙段，与相邻室内房间的共墙不加，门窗处自动开洞，半圆拱门窗套沿弧分段。上方没有房间的室内房间按层相邻成组，取外包矩形加双坡屋顶，屋脊沿长边，山墙落在短边；屋顶下的外墙刷到檐口。
-- 房间 `ceiling` 为 `{"type":"floating","width":0.38,"drop":0.2}` 时沿墙生成悬浮边吊，宽与下挂单位为米。灯带藏在翻边内，画面只见光不见灯具。内沿转角自动做成圆弧，半径随边宽变化，最大 0.4 米。省略时为平顶。楼梯洞口与已去除的墙不生成边吊，端头垂直于墙面收口。去除的墙若已被隔壁房间的墙、通高隔墙或顶到天花的门头墙整面封住，边吊照常绕过。放不下两条边吊的死胡同窄段做整块平吊。
+- 房间 `ceiling` 为 `{"type":"floating","width":0.38,"drop":0.2}` 时沿墙生成悬浮边吊，宽与下挂单位为米。灯带藏在翻边内，画面只见光不见灯具。内沿转角自动做成圆弧，半径随边宽变化，最大 0.4 米。省略时为平顶。楼梯洞口与已去除的墙不生成边吊，端头垂直于墙面收口。去除的墙若已被隔壁房间的墙、通高隔墙或顶到天花的门头墙整面封住，边吊照常绕过。放不下两条边吊的死胡同窄段做整块平吊，两条边吊之间的空当窄于 `slot`（米，默认 0.3）也算放不下。`bare` 列出不做边吊的墙下标，边吊在这些墙的墙面处齐平收口，用于凸进房间的体块。
 - 家具造型由名称中的关键词决定，例如「冰箱」「蒸烤」「灶台」「油烟机」「水槽」「马桶」「淋浴」「洗手台」「衣柜」「电视背景墙」「影音投影墙」「茶桌」「家政柜」「庭院造景」。完整清单见 `src/models.js`，常用尺寸见 `src/furnish.js` 的 `furniturePresets`。
 - 名称含「地毯」且厚度不超过 0.06 米的物件，以及「错层踏步」，可以走上去，不参与碰撞和通行判断。
 
