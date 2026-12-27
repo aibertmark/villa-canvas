@@ -1,7 +1,7 @@
 import { $, button, el, pressed, select } from './dom.js'
 
 export const SURFACE_NAMES = { floor: '地面', wall: '墙面', wood: '木饰面' }
-export const ROUTE_NAMES = { water: '给水', power: '强电', light: '照明', network: '弱电' }
+export const ROUTE_NAMES = { water: '给排水', power: '强电', light: '照明', network: '弱电' }
 
 /** 侧栏里的每个工具：标题、顶栏按钮，以及收在「更多」里时显示的短名。 */
 export const TOOLS = {

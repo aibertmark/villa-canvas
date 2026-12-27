@@ -15,7 +15,7 @@ import { decomposeDefaultFurniture, furniturePresets } from './furnish.js'
 import { formatLevel, levelEntry, roomArea, roomBounds, roomElevation, roomLevel, roomWalls } from './geometry.js'
 import { ceilingDefaults } from './ceiling.js'
 import { stairCore, stairOptions, suggestStair, withStair, removeStair } from './stair.js'
-import { buildBreakerSchedule, generateArchitecturalMep } from './mep.js'
+import { buildBreakerSchedule, generateArchitecturalMep, routeOnLevel } from './mep.js'
 import { drawPlan, planCommand } from './plan.js'
 import { assetQaSection, pickRegion, renderCloudConfigSection } from './render-extras.js'
 import { halfExtent, localOf, roomAt } from './plan-tools.js'
@@ -2632,7 +2632,7 @@ function start({ project: initial, source, readOnly, revision, client }) {
 
     // 按水/电/灯/弱电分类筛选
     const kindTabs = el('div', '', 'tabs categories')
-    for (const [k, label] of [['all', '全部'], ['water', '给水'], ['power', '强电'], ['light', '照明'], ['network', '弱电']]) {
+    for (const [k, label] of [['all', '全部'], ['water', '给排水'], ['power', '强电'], ['light', '照明'], ['network', '弱电']]) {
       const kb = button(label, () => {
         mepKind = k
         route = k === 'all' ? '__all__' : '__kind__:' + k
@@ -2731,18 +2731,10 @@ function start({ project: initial, source, readOnly, revision, client }) {
     panel.append(brkFold)
 
     const filterRoomObj = mepRoomId ? getRoom(mepRoomId) : null
-    const lvRooms = level == null ? null : project.rooms.filter(r => roomLevel(r) === level)
-    const lvMinY = lvRooms?.length ? Math.min(...lvRooms.map(roomElevation)) - 0.2 : -Infinity
-    const lvMaxY = lvRooms?.length ? Math.max(...lvRooms.map(r => roomElevation(r) + r.height)) + 0.2 : Infinity
-
     const matchesFilter = r => {
       if (mepKind !== 'all' && r.kind !== mepKind) return false
       const pts = r.points || []
-      if (lvRooms?.length) {
-        const inLv = pts.some(p => p[1] >= lvMinY && p[1] <= lvMaxY) ||
-          (Math.min(...pts.map(p => p[1])) <= lvMinY && Math.max(...pts.map(p => p[1])) >= lvMaxY)
-        if (!inLv) return false
-      }
+      if (level != null && !routeOnLevel(project, r, level)) return false
       if (filterRoomObj) {
         if (r.room === filterRoomObj.id) return true
         const b = roomBounds(filterRoomObj), ev = roomElevation(filterRoomObj)
@@ -2774,7 +2766,7 @@ function start({ project: initial, source, readOnly, revision, client }) {
         await persistProject(next)
       }, 'muted full'))
     }
-    panel.append(el('p', '说明：蓝=给水(走顶下返)、橙=强电(走地上返)、黄=照明(走顶+门旁1.3m开关)、绿=弱电(错槽48cm+吸顶AP)；支持跨层立管垂直对齐核验（施工前请水电工程师复核负荷与管径）。'))
+    panel.append(el('p', '说明：蓝=给排水、橙=强电、黄=照明与开关、绿=弱电。大圆点是插座、开关、灯具、水口等末端点位，双圈是立管。平面图中虚线在吊顶内，实线在墙内、柜内或地面。实际走向以每条线路的说明和施工图为准，施工前请水电工程师复核负荷与管径。'))
   }
 
   function calibratePanel() {
@@ -3196,10 +3188,10 @@ function start({ project: initial, source, readOnly, revision, client }) {
       ['demolition', '00 墙体拆改图（红虚线拆除 / 黄双线新砌 + 算量）'],
       ['arch', '01 建筑平面尺寸与墙体定位图（轴网+双道毫米尺寸链）'],
       ['furn', '02 平面家具布置图（独立家具+朝向轮廓）'],
-      ['ceiling', '03 天花吊顶布置图（二级吊顶+反光灯槽+空调风口+筒灯）'],
-      ['switch', '04 开关灯具控制虚线图（单/双控开关+弧形控制虚线）'],
+      ['ceiling', '03 天花吊顶布置图（边吊+灯槽+风口+灯位，取自设计模型）'],
+      ['switch', '04 开关与灯具点位图（取自照明回路，虚线示同一回路）'],
       ['mep', '05 给排水与强弱电综合水电图（排水待复核，含配电箱表）'],
-      ['elevation', '06 室内主要墙面展开立面图（逐房间显示有效墙面）'],
+      ['elevation', '06 室内主要墙面展开立面图（逐房间，含真实水电点位）'],
       ['combined', '单图综合总图（墙体+尺寸+家具+水电排水叠加）']
     ]) sheetSel.add(new Option(label, k))
     sheetSel.value = cadOpts.sheet

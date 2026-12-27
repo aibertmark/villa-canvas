@@ -92,7 +92,7 @@ footer :is(button, select) { font-size: 14px }
   &::before { content: ""; flex: none; width: 16px; height: 4px; border-radius: 2px; background-color: var(--route, #2684b5) }
   &[data-kind=power] { --route: #c15f35 }
   &[data-kind=light] { --route: #aa7513 }
-  &[data-kind=network] { --route: #7255a8 }
+  &[data-kind=network] { --route: #26865a }
 }
 main{grid-template-columns:minmax(0,1fr);height:100dvh;padding:0 clamp(14px,2.2vw,40px);display:grid;grid-template-rows:74px minmax(0,1fr) 68px;overflow:hidden}
 header,footer{position:relative;gap:12px}

@@ -5,6 +5,7 @@ import { furnishings, fits } from './design.js'
 import { flushShift, halfExtent, itemOutline, moveToGap, neighborGaps, sideLabels, snapPoint, wallGaps, wallTargets } from './plan-tools.js'
 import { formatLevel,partitionLength,slabHoles,wallPieces,contourBounds,roomArea, roomBounds, roomCentroid, roomContour, roomElevation, roomLevel, roomWalls } from './geometry.js'
 import { add, attrs, dimension, fit } from './svg.js'
+import { routeSymbols } from './mep.js'
 
 // 图面用色：线条、选中、次要文字
 const [ink, accent, muted] = ['#303d38', '#325c50', '#5b6963']
@@ -194,94 +195,72 @@ function routeTouchesRoom2d(route, room) {
   )
 }
 
-function drawMep2d(layer, guides, routes, rooms, x0, y0, left, top, scale, toWorld, mepView) {
+function drawMep2d(layer, project, rooms, x0, y0, left, top, scale, toWorld, mepView) {
   layer.replaceChildren()
-  if (!mepView || !routes?.length || !rooms.length) return
+  if (!mepView || !project.routes?.length || !rooms.length) return
   const draggable = typeof mepView.onMovePoint === 'function'
   layer.setAttribute('pointer-events', draggable ? 'auto' : 'none')
-  const elevMin = Math.min(...rooms.map(roomElevation)) - 0.2
-  const elevMax = Math.max(...rooms.map(r => roomElevation(r) + r.height)) + 0.2
   const filterRoom = mepView.roomId ? rooms.find(r => r.id === mepView.roomId) : null
+  const toX = x => x0 + (x - left) * scale, toY = z => y0 + (z - top) * scale
   let drawn = 0
 
-  for (const r of routes) {
+  for (const { route: r, lines, risers, terminals, corners } of routeSymbols(project, roomLevel(rooms[0]))) {
     if (mepView.kind && mepView.kind !== 'all' && r.kind !== mepView.kind) continue
     if (mepView.routeId && r.id !== mepView.routeId) continue
     if (filterRoom && !routeTouchesRoom2d(r, filterRoom)) continue
     const color = mepColors[r.kind] || accent
-    const pts = r.points || []
-    let hitFloor = false
-    for (let i = 0; i < pts.length - 1; i++) {
-      const a = pts[i], b = pts[i + 1]
-      const inBand = (a[1] >= elevMin && a[1] <= elevMax) || (b[1] >= elevMin && b[1] <= elevMax) ||
-        (Math.min(a[1], b[1]) <= elevMin && Math.max(a[1], b[1]) >= elevMax)
-      if (!inBand) continue
-      hitFloor = true
-      const ax = x0 + (a[0] - left) * scale, ay = y0 + (a[2] - top) * scale
-      const bx = x0 + (b[0] - left) * scale, by = y0 + (b[2] - top) * scale
-      const hDist = Math.hypot(b[0] - a[0], b[2] - a[2])
-      const vDist = Math.abs(b[1] - a[1])
-      if (hDist > 0.02) {
-        const isCeil = Math.min(a[1], b[1]) > elevMin + 1.8
-        add(layer, 'line', {
-          x1: ax, y1: ay, x2: bx, y2: by,
-          stroke: 'white', 'stroke-width': 4.4, 'stroke-linecap': 'round', opacity: 0.85
-        })
-        add(layer, 'line', {
-          x1: ax, y1: ay, x2: bx, y2: by,
-          stroke: color, 'stroke-width': 2.4, 'stroke-linecap': 'round',
-          ...(isCeil ? { 'stroke-dasharray': '6 3' } : {})
-        })
-      } else if (vDist > 1.8) {
-        // 跨层立管双圈符号
-        add(layer, 'circle', { cx: ax, cy: ay, r: 6.5, fill: 'white', stroke: color, 'stroke-width': 2 })
-        add(layer, 'circle', { cx: ax, cy: ay, r: 3.0, fill: color })
-      } else if (vDist > 0.15) {
-        // 墙面末端上下返点位（插座/开关/角阀/AP；2D 水电模式支持直接拖拽微调点位）
-        const dot = add(layer, 'circle', {
-          cx: bx, cy: by, r: draggable ? 5.2 : 3.8,
-          fill: color, stroke: 'white', 'stroke-width': 1.6,
-          cursor: draggable ? 'grab' : 'default',
-          'pointer-events': draggable ? 'auto' : 'none'
-        })
-        if (draggable) {
-          add(dot, 'title', {}, `${r.name} 点位 #${i + 1}（按住拖动微调 2D 位置）`)
-          let dragPt = false, nx = b[0], nz = b[2]
-          dot.addEventListener('pointerdown', e => {
-            if (e.button !== 0) return
-            e.stopPropagation(); dragPt = true
-            dot.setPointerCapture(e.pointerId)
-            dot.setAttribute('cursor', 'grabbing')
-          })
-          dot.addEventListener('pointermove', e => {
-            if (!dragPt) return
-            e.stopPropagation()
-            const [wx, wz] = toWorld(e.clientX, e.clientY)
-            nx = Number((Math.round(wx * 20) / 20).toFixed(2))
-            nz = Number((Math.round(wz * 20) / 20).toFixed(2))
-            dot.setAttribute('cx', x0 + (nx - left) * scale)
-            dot.setAttribute('cy', y0 + (nz - top) * scale)
-          })
-          const done = e => {
-            if (!dragPt) return
-            e.stopPropagation(); dragPt = false
-            dot.setAttribute('cursor', 'grab')
-            if (e.type === 'pointerup' && (nx !== b[0] || nz !== b[2])) {
-              mepView.onMovePoint(r.id, i + 1, nx, nz)
-            }
-          }
-          dot.addEventListener('pointerup', done)
-          dot.addEventListener('pointercancel', done)
-        }
-      }
+    for (const { from, to, ceiling } of lines) {
+      const ends = { x1: toX(from[0]), y1: toY(from[2]), x2: toX(to[0]), y2: toY(to[2]), 'stroke-linecap': 'round' }
+      add(layer, 'line', { ...ends, stroke: 'white', 'stroke-width': 4.4, opacity: 0.85 })
+      add(layer, 'line', { ...ends, stroke: color, 'stroke-width': 2.4, ...(ceiling ? { 'stroke-dasharray': '6 3' } : {}) })
     }
-    if (hitFloor) drawn++
+    for (const [x, z] of risers) {
+      add(layer, 'circle', { cx: toX(x), cy: toY(z), r: 6.5, fill: 'white', stroke: color, 'stroke-width': 2 })
+      add(layer, 'circle', { cx: toX(x), cy: toY(z), r: 3.0, fill: color })
+    }
+    // 实心点是末端点位。空心小点是竖向转折处，只在可以拖动时出现。
+    const spots = [...(draggable ? corners.map(index => ({ index, at: r.points[index] })) : []), ...terminals.map(t => ({ index: t.index, at: r.points[t.index], t }))]
+    for (const { index, at, t } of spots) {
+      const dot = add(layer, 'circle', {
+        cx: toX(at[0]), cy: toY(at[2]), r: t ? (draggable ? 5.2 : 3.8) : 3.2,
+        fill: t ? color : 'white', stroke: t ? 'white' : color, 'stroke-width': 1.6,
+        cursor: draggable ? 'grab' : 'default',
+        'pointer-events': draggable ? 'auto' : 'none'
+      })
+      if (!draggable) continue
+      add(dot, 'title', {}, (t ? `${t.id} ${t.use} H${Math.round(t.height * 1000)}` : `${r.name} 转折点`) + '（按住拖动微调平面位置）')
+      let dragPt = false, nx = at[0], nz = at[2]
+      dot.addEventListener('pointerdown', e => {
+        if (e.button !== 0) return
+        e.stopPropagation(); dragPt = true
+        dot.setPointerCapture(e.pointerId)
+        dot.setAttribute('cursor', 'grabbing')
+      })
+      dot.addEventListener('pointermove', e => {
+        if (!dragPt) return
+        e.stopPropagation()
+        const [wx, wz] = toWorld(e.clientX, e.clientY)
+        nx = Number((Math.round(wx * 20) / 20).toFixed(2))
+        nz = Number((Math.round(wz * 20) / 20).toFixed(2))
+        dot.setAttribute('cx', toX(nx))
+        dot.setAttribute('cy', toY(nz))
+      })
+      const done = e => {
+        if (!dragPt) return
+        e.stopPropagation(); dragPt = false
+        dot.setAttribute('cursor', 'grab')
+        if (e.type === 'pointerup' && (nx !== at[0] || nz !== at[2])) mepView.onMovePoint(r.id, index, nx, nz)
+      }
+      dot.addEventListener('pointerup', done)
+      dot.addEventListener('pointercancel', done)
+    }
+    drawn++
   }
 
   const badge = add(layer, 'g', { transform: 'translate(10 8)', 'pointer-events': 'none' })
   add(badge, 'rect', { x: 0, y: 0, width: 396, height: 24, rx: 12, fill: '#ffffffeb', stroke: '#cbd5e1', 'stroke-width': 1 })
   add(badge, 'text', { x: 198, y: 12, fill: '#334155', 'font-size': 10.5, 'font-weight': 600 },
-    `水电平面(${drawn}路)：蓝给水·橙强电·黄照明·绿弱电·按住圆点可微调末端位置`)
+    `水电平面(${drawn}路)：蓝给排水·橙强电·黄照明·绿弱电·虚线在吊顶内·按住圆点可微调`)
 }
 
 function drawFurniture2d(layer, items, rooms, x0, y0, left, top, scale, toWorld, furnitureView, segments = []) {
@@ -1581,7 +1560,7 @@ export function drawPlan(host, project, onRoom, selected = null, edit = null, le
       }
       for(const {text,to,at} of plan.labels) label(...toScreen(...at),text+(text==='上'?'至 ':'往 ')+formatLevel(to))
     }
-    drawMep2d(mepLayer, guides, project.routes || [], rooms, x, y, left, top, scale, toWorld, mepView)
+    drawMep2d(mepLayer, project, rooms, x, y, left, top, scale, toWorld, mepView)
     renderCameras2d()
     const layers = furnitureView?.layers || {}
     for (const [key, group] of Object.entries({ furniture:furnitureLayer, dims:dimsLayer, cameras:cameraLayer, underlay })) {
