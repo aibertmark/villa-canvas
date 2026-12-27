@@ -438,10 +438,9 @@ dialog.rc-tour[open]{display:block;position:fixed;inset:0;margin:0;width:100vw;h
 .rt-controls output{width:58px;text-align:right}
 .rt-controls small{color:#bad0cc;line-height:1.6}
 .rt-screen{touch-action:none}
-.rt-pad{position:absolute;bottom:92px;width:104px;height:104px;border-radius:50%;display:none;place-items:center;background:#133d4040;border:1px solid #fff8;pointer-events:none;opacity:.75;transition:opacity .2s}
+.rt-pad{position:absolute;left:22px;bottom:92px;width:104px;height:104px;border-radius:50%;display:none;place-items:center;background:#133d4040;border:1px solid #fff8;pointer-events:none;opacity:.75;transition:opacity .2s}
 .rt-pad.on{opacity:1;border-color:#fff}
 .rt-pad i{width:42px;height:42px;border-radius:50%;background:#ffffffe0}
-.rt-left{left:22px}.rt-right{right:22px}
 .rc-tour [hidden]{display:none!important}
 @media(pointer:coarse),(max-width:760px){
  .rt-pad{display:grid}

@@ -186,12 +186,34 @@ export function movingParts(uniforms) {
     return slot
   }
 
+  // Splitting a large mesh into pieces takes a while. Do it one mesh per picture while nothing moves,
+  // so that the first time a door opens does not stall.
+  let queue = null
+  function ahead(movers, scene) {
+    queue ??= [...movers]
+    const [object, info] = queue.at(-1) || []
+    if (!object) return
+    let next
+    if (object.parent && !slots.has(object)) {
+      object.updateWorldMatrix(true, true)
+      const area = closedBox(object, new T.Matrix4().multiplyMatrices(object.parent.matrixWorld, info.rest), info.grow)
+      if (!area.isEmpty()) scene.traverse(o => {
+        if (next || !o.isMesh || !o.userData.baked || islands.has(o)) return
+        o.geometry.boundingBox || o.geometry.computeBoundingBox()
+        if (box.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld).intersectsBox(area)) next = o
+      })
+    }
+    if (next) piecesOf(next)
+    else queue.pop()
+  }
+
   return {
     slots,
     // Newly arrived pieces: look again for the parts that were not found before.
-    renew() { for (const [object, slot] of slots) if (!slot.i) slots.delete(object) },
+    renew() { queue = null; for (const [object, slot] of slots) if (!slot.i) slots.delete(object) },
     update(movers, scene, camera) {
       const bodies = []
+      let moving = false
       for (const [object, info] of movers || []) {
         const parent = object.parent
         if (!parent) continue
@@ -202,6 +224,7 @@ export function movingParts(uniforms) {
           if (slot?.i) uniforms.uMove.value[slot.i].identity()
           continue
         }
+        moving = true
         object.updateWorldMatrix(true, true)
         at.multiplyMatrices(parent.matrixWorld, info.rest)
         slot ||= claim(object, at.clone(), info, scene)
@@ -210,6 +233,7 @@ export function movingParts(uniforms) {
         uniforms.uMove.value[slot.i].multiplyMatrices(object.matrixWorld, at)
         if (info.inside && !bodies.some(b => b[0] === info.inside)) bodies.push([info.inside, info])
       }
+      if (movers && !moving) ahead(movers, scene)
       uniforms.uBodies.value = Math.min(BODIES, bodies.length)
       const eye = v.setFromMatrixPosition(camera.matrixWorld)
       for (const [body, info] of bodies) info.body ||= new T.Box3().setFromObject(body)
@@ -422,11 +446,36 @@ function photoArea({ renderer, info, lut }) {
     gltf.scene.updateMatrixWorld(true)
     // Pieces that arrive while the visitor is walking go to the graphics card one picture at a time.
     if (file && ready.usable) for (const m of seen) for (const t of Object.values(m)) if (t?.isTexture && !closed) { renderer.initTexture(t); await new Promise(done => setTimeout(done, 8)) }
+    if (file && ready.usable && !closed) await prepare(gltf.scene)
     if (closed) return free(gltf.scene)
     if (groups[name]) groups[name].add(gltf.scene)
     else scene.add(groups[name] = gltf.scene)
     parts.renew()
     return gltf.scene
+  }
+
+  // Compile a piece away from the drawing, both as seen directly and as seen in a floor mirror, so that
+  // stepping into its room does not stall. The clipping state only changes by rendering, hence the empty scene.
+  const nothing = new T.Scene()
+  async function prepare(piece) {
+    // The render targets are made by the first drawing.
+    while (!target && !closed) await new Promise(done => setTimeout(done, 50))
+    if (closed) return
+    const lens = new T.PerspectiveCamera()
+    for (const planes of mirror ? [[], [clip]] : [[]]) {
+      const was = [renderer.getRenderTarget(), renderer.clippingPlanes, renderer.toneMapping]
+      renderer.clippingPlanes = planes
+      renderer.toneMapping = T.NoToneMapping
+      renderer.setRenderTarget(planes.length ? mirror : target)
+      const { autoClear } = renderer
+      renderer.autoClear = false
+      renderer.render(nothing, lens)
+      const done = renderer.compileAsync(piece, lens, scene)
+      renderer.autoClear = autoClear
+      renderer.setRenderTarget(was[0]); renderer.clippingPlanes = was[1]; renderer.toneMapping = was[2]
+      await done
+      if (closed) return
+    }
   }
 
   // A shared package brings the first room, then the rest behind the visitor's back.
@@ -441,6 +490,7 @@ function photoArea({ renderer, info, lut }) {
     if (start) ready.has = id => id === start
     await Promise.all(early)
     ready.usable = true
+    for (const root of Object.values(groups)) prepare(root)
     const late = list.filter(p => !p.early), inside = late.filter(p => p.group !== 'Vo').map(open), garden = late.filter(p => p.group === 'Vo').map(open)
     await Promise.all(inside)
     ready.has = id => !info.rooms[id].open
