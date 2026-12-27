@@ -180,3 +180,56 @@ test('半圆拱顶：拱脚在洞顶下半个洞宽，补墙条贴合圆弧',asy
   assert.ok(a.fill.every(([u0,u1,y0,y1])=>y1===2.4&&y0>=1.9&&y0<=2.4))
   assert.ok(Math.abs(a.frame[4][3]-2.4)<.02,'拱顶处门框贴近洞顶')
 })
+
+test('入户平台可以从正面走上去，也可以从侧面直接跨上去',()=>{
+  const yard={...rect('yard'),elevation:-.45,openWalls:[0]},home=rect('home')
+  home.z=-4;home.openings.push({id:'front',wall:2,kind:'door',offset:2.7,width:1,height:2.1})
+  const item=(name,z,depth,turn)=>({id:name,room:'yard',name,position:[.8,0,z],size:[1.4,.45,depth],rotation:[0,turn,0]})
+  const p=visualModel({rooms:[yard,home],items:[item('入户平台',.6,1.2,0),item('错层踏步',1.5,.6,Math.PI)],walls:[],routes:[]})
+  const nav=navigation(p),door=nav.doors[0]
+  assert.ok(Math.abs(door.center[0]-.8)<.01)
+  door.giveWay=true
+  for(const from of [[.8,3],[2.6,.7],[3,2.4]]) {
+    let q=from
+    for(let i=0;i<120&&nav.inRoom(q,1).id==='yard';i++) {
+      const to=[door.center[0]-q[0],door.center[1]-.3-q[1]],d=Math.hypot(...to)
+      q=nav.stroll(q,1,to[0]/d*.05,to[1]/d*.05)
+    }
+    assert.equal(nav.inRoom(q,1).id,'home',from.join())
+  }
+  // 高台阶两侧有玻璃栏板，不能从侧面穿过。
+  p.items[1].size=[1.4,1.5,2.3]
+  assert.ok(navigation(p).stroll([1.8,1.5],1,-.5,0)[0]>1.4)
+  // 导览仍只走踏步，不跨平台侧面。
+  assert.ok(nav.move([2.6,.7],1,-2,0)[0]>1.4)
+})
+
+test('朝门走时方向稍偏会自动对准门洞，绕开桌子时不来回换边',()=>{
+  const go=(nav,q,[ux,uz],n)=>{
+    const path=[q]
+    for(let i=0;i<n;i++) path.push(q=nav.stroll(q,1,ux*.05,uz*.05))
+    return path
+  }
+  for(const deg of [-15,-8,0,8,15]) for(const off of [-.6,0,.6]) {
+    const nav=navigation(suite()),a=Math.atan2(-off,1.5)+deg*Math.PI/180
+    nav.doors[0].giveWay=true
+    assert.equal(nav.inRoom(go(nav,[2.5,2+off],[Math.cos(a),Math.sin(a)],60).at(-1),1).id,'b',deg+' '+off)
+  }
+  const p=suite()
+  p.items=[{room:'a',position:[2,0,2],size:[1.2,.75,.8],rotation:[0,0,0]}]
+  const path=go(navigation(p),[1.9,1],[0,1],80),side=path.map((q,i)=>i&&q[0]-path[i-1][0]).filter(v=>Math.abs(v)>.01)
+  assert.ok(path.at(-1)[1]>2.6)
+  assert.ok(side.every(v=>v*side[0]>0))
+})
+
+test('斜着顶到靠墙的柜子侧面时，会贴着柜子绕过去继续往前',()=>{
+  const p=suite()
+  p.items=[{room:'a',position:[.3,0,2.5],size:[.5,2.4,2],rotation:[0,0,0]}]
+  const nav=navigation(p)
+  for(const deg of [10,25,40]) {
+    const a=deg*Math.PI/180
+    let q=[.6,.5]
+    for(let i=0;i<90;i++) q=nav.stroll(q,1,-Math.sin(a)*.05,Math.cos(a)*.05)
+    assert.ok(q[1]>2.5,deg+' '+q)
+  }
+})

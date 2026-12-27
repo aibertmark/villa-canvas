@@ -97,7 +97,7 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
       <button data-do="auto">自动导览</button><button data-do="sun" hidden>日照</button><button data-do="controls">空间控制</button></div>
     <button class="rt-map" title="切换朝向跟随或北向固定"><canvas width="400" height="400"></canvas><span></span></button>
     <div class="rt-dot"></div><div class="rt-note" role="status"></div>
-    <div class="rt-pad rt-left"><i></i></div><div class="rt-pad rt-right"><i></i></div>
+    <div class="rt-pad"><i></i></div>
     <button class="rt-use" hidden></button>
     <div class="rt-bottom"><span>WASD 移动　拖动环视　E 互动</span><button data-do="lock">自由环视</button><button data-do="audio">音效</button><button data-do="full">全屏</button><button data-do="vr">VR</button></div>
     <section class="rt-controls" hidden><div class="rt-head"><strong>空间控制</strong><button data-do="controls">关闭</button></div>
@@ -115,7 +115,9 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
   // 客户提意见时，页面用它取得所在房间和视角。
   modal.where=()=>pos&&{room:room.id,name:room.name,view:[pos[0],pos[1],yaw,pitch].map(v=>+v.toFixed(2))}
   const parent=canvas.parentNode
-  const keys=new Set(),sticks=[[0,0],[0,0]],pace=[0,0]
+  const keys=new Set(),pace=[0,0]
+  let seen=null
+  let stick=[0,0]
   // 刚走完楼梯时先松开方向，再走近才会接着上下楼。
   let climb=true
   let noticeUntil=0,near,prev=performance.now(),stepTravel=0,lastMap=0
@@ -251,7 +253,7 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
     backdrop.visible=false
     yaw=last.yaw;pitch=last.pitch
     change(last.room)
-    for(const el of modal.querySelectorAll('.rt-map,.rt-left,[data-do="controls"],[data-do="vr"]')) el.hidden=false
+    for(const el of modal.querySelectorAll('.rt-map,.rt-pad,[data-do="controls"],[data-do="vr"]')) el.hidden=false
     $('.rt-bottom span').textContent='WASD 移动　拖动环视　E 互动'
   }
   function observe(key,r){
@@ -280,7 +282,7 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
     yaw=outer?(south?0:Math.PI):forward([point[0],point[2]],[b.x+b.width*.6,b.z+b.depth*.45])
     pitch=outer?-.04:-.25
     panel.hidden=true;near=null;hint.hidden=true
-    for(const el of modal.querySelectorAll('.rt-map,.rt-left,[data-do="controls"],[data-do="vr"]')) el.hidden=true
+    for(const el of modal.querySelectorAll('.rt-map,.rt-pad,[data-do="controls"],[data-do="vr"]')) el.hidden=true
     $('.rt-bottom span').textContent='固定观察点　拖动环视　Esc 返回'
     message(outer?'外立面观察':'没有安全落脚点，已切换至观察视角')
   }
@@ -614,20 +616,18 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
     yaw-=dx;pitch=clamp(pitch-dy,-1.32,1.32)
   }
   const surface=$('.rt-screen')
-  // 手指在左下区域按下，移动圈就到手指处；环视圈在圈内按下。圈外拖动画面为环视。
-  const pads=[...modal.querySelectorAll('.rt-pad')],holds=[null,null],reach=46
-  const touch=()=>pads[0].getBoundingClientRect().width>0
-  function padAt(e) {
-    const inside=pads.map(el=>{
-      const b=el.getBoundingClientRect()
-      return b.width>0&&e.clientX>b.left-12&&e.clientX<b.right+12&&e.clientY>b.top-12&&e.clientY<b.bottom+12
-    })
-    if(inside[1]) return 1
-    const near=e.pointerType!=='mouse'&&e.clientX<innerWidth*.46&&e.clientY>innerHeight*.45
-    return inside[0]||near&&touch()?0:-1
+  // 手指在左下区域按下，移动圈就到手指处。其余地方拖动画面为环视。
+  const pad=$('.rt-pad'),reach=46
+  let hold=null
+  const touch=()=>pad.getBoundingClientRect().width>0
+  function onPad(e) {
+    const b=pad.getBoundingClientRect()
+    if(!b.width) return false
+    if(e.clientX>b.left-12&&e.clientX<b.right+12&&e.clientY>b.top-12&&e.clientY<b.bottom+12) return true
+    return e.pointerType!=='mouse'&&e.clientX<innerWidth*.46&&e.clientY>innerHeight*.45
   }
-  function steer(i,e) {
-    const h=holds[i]
+  function steer(e) {
+    const h=hold
     let x=e.clientX-h.at[0],y=e.clientY-h.at[1],d=Math.hypot(x,y)
     h.far=Math.max(h.far,d)
     // 手指拖得很远时圈跟着走，回推立即反向。
@@ -637,43 +637,47 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
       x-=x*over;y-=y*over;d=reach*1.5
     }
     const k=1/Math.max(reach,d)
-    sticks[i]=d<5?[0,0]:[x*k,y*k]
-    pads[i].style.translate=(h.at[0]-h.rest[0])+'px '+(h.at[1]-h.rest[1])+'px'
-    pads[i].firstChild.style.transform='translate('+x*k*32+'px,'+y*k*32+'px)'
+    stick=d<5?[0,0]:[x*k,y*k]
+    pad.style.translate=(h.at[0]-h.rest[0])+'px '+(h.at[1]-h.rest[1])+'px'
+    pad.firstChild.style.transform='translate('+x*k*32+'px,'+y*k*32+'px)'
   }
-  function release(i) {
-    holds[i]=null;sticks[i]=[0,0]
-    pads[i].classList.remove('on')
-    pads[i].style.translate=pads[i].firstChild.style.transform=''
+  function release() {
+    hold=null;stick=[0,0]
+    pad.classList.remove('on')
+    pad.style.translate=pad.firstChild.style.transform=''
   }
-  let drag
+  // 触屏滑动时画面跟着手指走，松手后顺势再转一点。鼠标拖动仍是朝拖动的方向看。
+  let drag,spin=null
   on(surface,'pointerdown',e=>{
     e.stopPropagation()
     if(document.pointerLockElement) return
     surface.setPointerCapture(e.pointerId)
-    const i=padAt(e)
-    if(i>=0&&!holds[i]) {
-      const b=pads[i].getBoundingClientRect()
-      holds[i]={id:e.pointerId,at:[e.clientX,e.clientY],rest:[b.left+b.width/2,b.top+b.height/2],far:0,time:performance.now()}
-      pads[i].classList.add('on')
-      steer(i,e)
-    } else if(!drag) drag={id:e.pointerId,x:e.clientX,y:e.clientY,far:0}
+    if(!hold&&onPad(e)) {
+      const b=pad.getBoundingClientRect()
+      hold={id:e.pointerId,at:[e.clientX,e.clientY],rest:[b.left+b.width/2,b.top+b.height/2],far:0,time:performance.now()}
+      pad.classList.add('on')
+      steer(e)
+    } else if(!drag) {drag={id:e.pointerId,x:e.clientX,y:e.clientY,far:0,time:e.timeStamp,v:[0,0]};spin=null}
   },true)
   on(surface,'pointermove',e=>{
     e.stopPropagation()
     if(document.pointerLockElement) return
-    const i=holds.findIndex(h=>h?.id===e.pointerId)
-    if(i>=0) return steer(i,e)
+    if(hold?.id===e.pointerId) return steer(e)
     if(drag?.id!==e.pointerId) return
-    const dx=e.clientX-drag.x,dy=e.clientY-drag.y
-    Object.assign(drag,{x:e.clientX,y:e.clientY,far:drag.far+Math.abs(dx)+Math.abs(dy)})
-    look(dx*.004,dy*.004)
+    const dx=e.clientX-drag.x,dy=e.clientY-drag.y,k=e.pointerType==='mouse'?.004:-.0055
+    const gap=Math.max(.004,(e.timeStamp-drag.time)/1000)
+    Object.assign(drag,{x:e.clientX,y:e.clientY,far:drag.far+Math.abs(dx)+Math.abs(dy),time:e.timeStamp,
+      v:[dx,dy].map((d,i)=>drag.v[i]*.6+clamp(d*k/gap,-3,3)*.4)})
+    look(dx*k,dy*k)
   },true)
   function lift(e,tap) {
-    const i=holds.findIndex(h=>h?.id===e.pointerId),h=holds[i]
+    const h=hold?.id===e.pointerId&&hold
     const still=h?h.far<9&&performance.now()-h.time<350:drag?.id===e.pointerId&&drag.far<7
-    if(h) release(i)
-    else if(drag?.id===e.pointerId) drag=null
+    if(h) release()
+    else if(drag?.id===e.pointerId) {
+      if(tap&&!still&&e.pointerType!=='mouse'&&e.timeStamp-drag.time<60) spin=drag.v
+      drag=null
+    }
     if(tap&&still) use(e.clientX/innerWidth*2-1,1-e.clientY/innerHeight*2)
   }
   on(surface,'pointerup',e=>{
@@ -703,7 +707,7 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
     keys.add(e.code)
   },true)
   on(window,'keyup',e=>keys.delete(e.code),true)
-  on(window,'blur',()=>{keys.clear();release(0);release(1)})
+  on(window,'blur',()=>{keys.clear();release()})
   on(modal,'cancel',e=>{e.preventDefault();close()})
   hint.onclick=()=>near?.fn()
   $('.rt-map').onclick=()=>{rotate=!rotate}
@@ -777,7 +781,7 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
   }
   on(window,'resize',resize)
   function walk(dt) {
-    let turn=sticks[1][0],tilt=sticks[1][1],dx=sticks[0][0],dz=sticks[0][1],direction=yaw
+    let turn=0,[dx,dz]=stick,direction=yaw
     if(xr) {
       for(const hand of xr.inputSources) {
         const axes=hand.gamepad?.axes
@@ -790,12 +794,12 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
       direction=Math.atan2(-gaze.x,-gaze.z)
     }
     const down=s=>Number(keys.has(s))
-    look((turn+down('ArrowRight')-down('ArrowLeft'))*dt*1.9,(tilt+down('ArrowDown')-down('ArrowUp'))*dt*1.45)
+    look((turn+down('ArrowRight')-down('ArrowLeft'))*dt*1.9,(down('ArrowDown')-down('ArrowUp'))*dt*1.45)
     dx+=down('KeyD')-down('KeyA')
     dz+=down('KeyS')-down('KeyW')
     const push=Math.hypot(dx,dz),c=Math.cos(direction),s=Math.sin(direction)
     // 移动圈推到底走得快一些，起步和停下都有过渡。
-    const rate=1.52*(1+.5*clamp((Math.hypot(...sticks[0])-.9)/.1,0,1))/Math.max(1,push),ease=Math.min(1,dt*12)
+    const rate=1.52*(1+.5*clamp((Math.hypot(...stick)-.9)/.1,0,1))/Math.max(1,push),ease=Math.min(1,dt*12)
     pace[0]+=((dx*c+dz*s)*rate-pace[0])*ease
     pace[1]+=((dz*c-dx*s)*rate-pace[1])*ease
     if(!push) {
@@ -809,7 +813,7 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
       if(v&&!doors[v.id]) {doors[v.id]=true;audio.tone(165,.35);controls()}
     }
     for(const v of nav.doors) v.giveWay=!!doors[v.id]
-    const next=nav.glide(pos,level(),pace[0]*dt,pace[1]*dt)
+    const next=nav.stroll(pos,level(),pace[0]*dt,pace[1]*dt)
     stepTravel+=distance(pos,next)
     if(stepTravel>.66) {audio.tone(115,.13);stepTravel=0}
     pos=next
@@ -830,9 +834,13 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
     if(closed) return
     const dt=clamp((now-prev)/1000,0,.09)
     prev=now
-    if(observation) look(sticks[1][0]*dt,sticks[1][1]*dt)
-    else if(trip) transit(dt)
-    else {
+    if(spin) {
+      look(spin[0]*dt,spin[1]*dt)
+      spin=spin.map(v=>v*Math.exp(-dt/.07))
+      if(Math.hypot(...spin)<.02) spin=null
+    }
+    if(trip) transit(dt)
+    else if(!observation) {
       walk(dt)
       if(tour) guide(dt)
       const next=nav.inRoom(pos,level())
@@ -840,7 +848,11 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
       // 走在错层踏步上时脚下标高连续变化。
       base=nav.floor(pos,level())??base
     }
-    rig.position.set(pos[0],base+eye(room),pos[1])
+    // 视线稍慢半拍跟上脚步，绕家具和上台阶时画面不顿挫。换房、乘梯和上楼时直接到位。
+    const height=base+eye(room)
+    if(xr||trip||observation||!seen||distance(seen,pos)>.6||Math.abs(seen[2]-height)>.7) seen=[...pos,height]
+    else seen=[...pos,height].map((v,i)=>v+(seen[i]-v)*Math.exp(-dt/(i<2?.07:.12)))
+    rig.position.set(seen[0],seen[2],seen[1])
     if(observation) rig.position.fromArray(observation.point)
     rig.rotation.y=yaw
     if(!xr) {camera.position.set(0,0,0);camera.rotation.set(pitch,0,0)}
@@ -961,7 +973,7 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
   }
   change(room);faceRoom();resize()
   if(requested!==room && !xr) observe(requested.id,requested)
-  if(touch()&&!observation) {message('左下圈行走，推到底走得快；右下圈或滑动画面环视');noticeUntil+=5000}
+  if(touch()&&!observation) {message('左下圈行走，推到底走得快；在画面上滑动环视');noticeUntil+=5000}
   renderer.setAnimationLoop(frame)
   if(p.experience?.autoTour) actions.auto()
   return close

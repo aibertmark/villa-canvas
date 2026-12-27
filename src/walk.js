@@ -6,6 +6,8 @@ export const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1])
 export const along=(w,u,v=0)=>w.a.map((x,i)=>x+w.dir[i]*u+w.inward[i]*v)
 /** 一步能跨上的高差，略高于一级踏步。 */
 const stride=.2
+/** 低于这个高度的入户平台和踏步没有栏板，参观者可以从侧面直接跨上跨下。 */
+const hop=.5
 export const clamp=(v,a,b)=>Math.min(b,Math.max(a,v))
 export function segmentGap([x,z],[a,b],[c,d]) {
   const dx=c-a,dz=d-b,t=clamp(((x-a)*dx+(z-b)*dz)/(dx*dx+dz*dz||1),0,1)
@@ -47,7 +49,7 @@ export function liftStops(p) {
 
 // Input is the resolved scene model, including mirrored openings and preview furniture.
 export function navigation(p) {
-  const lines=[],openings=[],boxes=[],zones=[],ramps=[],radius=.19
+  const lines=[],openings=[],boxes=[],zones=[],ramps=[],radius=.16
   function wall(r,w,ops,thick) {
     const level=roomLevel(r),y0=roomElevation(r),y1=y0+(r.height??3)
     let cursor=0
@@ -122,16 +124,19 @@ export function navigation(p) {
     if(well&&x>well.x0-pad&&x<well.x1+pad&&z>well.z0-pad&&z<well.z1+pad) return false
     // 墙只在与人体高度范围重叠时阻挡：踏步顶端脚下的矮墙（低于一级踏步高度）不挡，上层护栏照常挡。
     const feet=floor(q,l)??roomElevation(zone.r)
-    for(const v of lines) if(v.level===l&&v.y1>feet+.2&&v.y0<feet+1.8&&segmentGap(q,v.a,v.b)<pad+v.thick) return false
+    const off=(a,b,c,t)=>c<Math.min(a,b)-t||c>Math.max(a,b)+t
+    for(const v of lines) if(v.level===l&&!off(v.a[0],v.b[0],x,pad+v.thick)&&!off(v.a[1],v.b[1],z,pad+v.thick)&&v.y1>feet+.2&&v.y0<feet+1.8&&segmentGap(q,v.a,v.b)<pad+v.thick) return false
     // 已打开（或正在打开）的门扇不挡人，避免被转过来的门扇夹住。
     if(!ignoreDoors) for(const v of doors) if(!v.giveWay) {
       if(v.level===l&&segmentGap(q,...doorSegment(v,v.progress||0))<pad+.025) return false
     }
     // 家具之间可以侧身通过，比贴着墙和门框走窄一些。
-    const slim=Math.min(pad,.14)
+    const slim=Math.min(pad,.11)
     for(const v of boxes) if(v.level===l) {
       if(v.sample&&!nav.showSamples) continue
-      const dx=x-v.center[0],dz=z-v.center[1],c=Math.cos(v.yaw),s=Math.sin(v.yaw)
+      const dx=x-v.center[0],dz=z-v.center[1],far=(v.width+v.depth)/2+slim*2
+      if(Math.abs(dx)>far||Math.abs(dz)>far) continue
+      const c=Math.cos(v.yaw),s=Math.sin(v.yaw)
       if(Math.abs(dx*c-dz*s)<v.width/2+slim&&Math.abs(dx*s+dz*c)<v.depth/2+slim) return false
     }
     return true
@@ -146,42 +151,62 @@ export function navigation(p) {
     }
     return best
   }
-  function move(q,l,dx,dz) {
+  const passable=(from,to,l,free)=>{
+    const a=floor(from,l),b=floor(to,l)
+    return adjacent(a,b)||free&&a!=null&&b!=null&&Math.abs(a-b)<hop&&[from,to].some(q=>onRamp(q,l)?.ramp.rise<hop)
+  }
+  function move(q,l,dx,dz,free=false) {
     const steps=Math.ceil(Math.hypot(dx,dz)/.07)
     for(let i=0;i<steps;i++) {
       for(const a of [[dx/steps,0],[0,dz/steps]]) {
         const next=[q[0]+a[0],q[1]+a[1]]
-        if(clear(next,l)&&adjacent(floor(next,l),floor(q,l))) q=next
+        if(clear(next,l)&&passable(q,next,l,free)) q=next
       }
     }
     return q
   }
-  /** 与 move 相同，但正面顶到门框、墙角或家具边时，向能绕过去的一侧滑开。 */
+  // 正在向哪一侧绕行。方向不变时最多换一次边，避免来回摆动。
+  let lean=null
+  /** 与 move 相同，但正面顶到门框、墙角或家具边时，向能绕过去的一侧滑开。平台侧面可以直接上下。 */
   function glide(q,l,dx,dz) {
     const want=Math.hypot(dx,dz)
     if(!want) return q
-    const ux=dx/want,uz=dz/want,next=move(q,l,dx,dz)
+    const ux=dx/want,uz=dz/want,next=move(q,l,dx,dz,true)
     const gain=(from,to)=>(to[0]-from[0])*ux+(to[1]-from[1])*uz
-    if(gain(q,next)>want*.5) return next
-    const open=[true,true]
-    for(let s=.06;s<.4;s+=.06) for(const k of [0,1]) {
-      if(!open[k]) continue
-      const sign=k?-1:1,side=[q[0]-uz*s*sign,q[1]+ux*s*sign]
-      if(!clear(side,l)||!adjacent(floor(side,l),floor(q,l))) {open[k]=false;continue}
-      if(gain(side,move(side,l,ux*.3,uz*.3))>.26) return move(q,l,-uz*want*sign,ux*want*sign)
+    if(lean&&(lean.level!==l||lean.u[0]*ux+lean.u[1]*uz<.9||distance(lean.at,q)>.3||gain(lean.from,q)>.3)) lean=null
+    const step=to=>{if(lean) lean.at=to;return to}
+    // 斜着贴边滑动时，也不能滑回刚绕过来的一侧。
+    const back=lean&&!lean.done&&((next[0]-q[0])*-uz+(next[1]-q[1])*ux)*lean.sign<-want*.2
+    // 还能贴着墙往前滑就继续滑，真正顶住了才找路绕开。
+    if(lean?.done||!back&&(gain(q,next)>want*.5||!lean&&distance(q,next)>want*.35)) return step(next)
+    // 贴着障碍的边往旁边试，斜着顶到柜角时也能找到出口。
+    const open=[true,true],side=[q,q],first=lean?.sign===-1?[1,0]:[0,1]
+    for(let n=0;n<10;n++) for(const k of first) {
+      const sign=k?-1:1
+      if(!open[k]||(lean?.turned||back)&&lean.sign!==sign) continue
+      const to=move(side[k],l,-uz*.08*sign,ux*.08*sign,true)
+      if(distance(to,side[k])<.025) {open[k]=false;continue}
+      side[k]=to
+      if(gain(q,move(to,l,ux*.6,uz*.6,true))>.24) {
+        lean??={sign,u:[ux,uz],from:q,at:q,level:l}
+        if(lean.sign!==sign) Object.assign(lean,{sign,turned:true})
+        return step(move(q,l,-uz*want*sign,ux*want*sign,true))
+      }
     }
-    return next
+    // 这个方向绕不过去，换方向之前不再试。
+    if(lean) lean.done=true
+    return step(next)
   }
   const side=(a,b,q)=>(b[0]-a[0])*(q[1]-a[1])-(b[1]-a[1])*(q[0]-a[0])
   const crosses=(a,b,c,d)=>side(a,b,c)*side(a,b,d)<0&&side(c,d,a)*side(c,d,b)<0
-  /** 沿 [ux,uz] 方向再走 reach 米内会遇到、且另一侧有房间的门。 */
-  function doorAhead(q,l,[ux,uz],reach=1.25) {
+  /** 沿 [ux,uz] 方向再走 reach 米内会遇到、且另一侧有房间的门。正对着门时，方向可以偏得多一些。 */
+  function doorAhead(q,l,[ux,uz],reach=1.6) {
     let hit=null,near=reach
     for(const v of doors) if(v.level===l) {
       const n=v.w.inward,off=(q[0]-v.center[0])*n[0]+(q[1]-v.center[1])*n[1],toward=ux*n[0]+uz*n[1]
       if(off*toward>=0||Math.abs(toward)<.35) continue
       const d=Math.abs(off/toward),u=(q[0]+ux*d-v.center[0])*v.w.dir[0]+(q[1]+uz*d-v.center[1])*v.w.dir[1]
-      if(d>=near||Math.abs(u)>v.o.width/2+.22) continue
+      if(d>=near||Math.abs(u)>v.o.width/2+(Math.abs(toward)>.7?.4:.22)) continue
       const past=Math.sign(off)*-.45
       if(!inRoom([v.center[0]+n[0]*past,v.center[1]+n[1]*past],l)) continue
       if(lines.some(w=>w.level===l&&crosses(q,v.center,w.a,w.b))) continue
@@ -189,7 +214,28 @@ export function navigation(p) {
     }
     return hit
   }
-  const nav={zones,lines,boxes,openings,doors,ramps,inRoom,floor,clear,spawn,move,glide,doorAhead,showSamples:true}
+  /** 参观者走一步：朝着开着的门走、方向稍偏时，自动对准门洞；其余同 glide。 */
+  function stroll(q,l,dx,dz) {
+    const want=Math.hypot(dx,dz)
+    if(!want) return q
+    const ux=dx/want,uz=dz/want,v=doorAhead(q,l,[ux,uz])
+    if(v?.giveWay) {
+      const n=v.w.inward,off=(q[0]-v.center[0])*n[0]+(q[1]-v.center[1])*n[1],d=Math.abs(off/(ux*n[0]+uz*n[1]))
+      const u=(q[0]+ux*d-v.center[0])*v.w.dir[0]+(q[1]+uz*d-v.center[1])*v.w.dir[1]
+      const slack=Math.max(0,v.o.width/2-.04-radius-.03),aim=clamp(u,-slack,slack),next=move(q,l,dx,dz,true)
+      if(aim===u&&(next[0]-q[0])*ux+(next[1]-q[1])*uz>want*.5) return next
+      // 先朝门洞走，被门框挡住就沿墙挪向门中线。
+      const beside=(q[0]-v.center[0])*v.w.dir[0]+(q[1]-v.center[1])*v.w.dir[1]
+      for(const to of [v.center.map((c,i)=>c+v.w.dir[i]*aim-q[i]),v.w.dir.map(c=>-c*(Math.abs(beside)>.03?beside:0))]) {
+        const far=Math.hypot(...to)
+        if(far<.02) continue
+        const near=move(q,l,to[0]/far*want,to[1]/far*want,true)
+        if(distance(q,near)>want*.6) return near
+      }
+    }
+    return glide(q,l,dx,dz)
+  }
+  const nav={zones,lines,boxes,openings,doors,ramps,inRoom,floor,clear,spawn,move,glide,stroll,doorAhead,showSamples:true}
   return nav
 }
 /** 隐形门：无框无拉手，门扇沿用墙面饰面，四周只留细缝。 */
