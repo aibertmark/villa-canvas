@@ -2,8 +2,11 @@ import {hingeAtEnd, opensOut} from './geometry.js'
 import { DxfWriter,point3d,HatchBoundaryPaths,HatchPolylineBoundary,vertex,pattern } from '@tarikjabiri/dxf'
 import {serviceReport} from './studio.js'
 import { estimate, furnishings, resolveWalls } from './design.js'
-import { slabHoles,wallPieces,contourBounds,formatLevel, roomArea, roomBounds, roomCentroid, roomContour, roomElevation, roomLevel, roomWalls } from './geometry.js'
-import { buildBreakerSchedule } from './mep.js'
+import { slabHoles,wallPieces,contourBounds,formatLevel, roomArea, roomBounds, roomCentroid, roomContour, roomElevation, roomLevel, roomWalls, pointInPolygon } from './geometry.js'
+import { buildBreakerSchedule, routeOnLevel, routeSymbols, routeTerminals } from './mep.js'
+import { ceilingSize } from './ceiling.js'
+import { isFlat } from './models.js'
+import { visualModel } from './visual.js'
 
 const mm = v => Number((v * 1000).toFixed(1))
 const round2 = v => Number(Number(v).toFixed(2))
@@ -20,17 +23,17 @@ const SHEET_LABELS = {
   arch: '01 建筑平面尺寸与墙体定位图',
   furn: '02 平面家具布置图',
   ceiling: '03 天花吊顶布置图（含灯槽与风口）',
-  switch: '04 开关灯具控制虚线图',
+  switch: '04 开关与灯具点位图',
   mep: '05 给排水与强弱电综合水电施工图（排水待核实）',
   elevation: '06 室内主要墙面展开立面图',
   combined: '建筑+家具+水电排水综合总图'
 }
 
 const MEP_META = {
-  water: { layer: 'M-WATER', label: '给水管路(蓝/走顶)', aci: 5, ltype: 'DASHED', colorLight: '#1565c0', colorBlue: '#60b5ff' },
-  power: { layer: 'E-POWER', label: '强电插座(橙/走地)', aci: 30, ltype: 'CONTINUOUS', colorLight: '#d85b0a', colorBlue: '#ff9d4d' },
-  light: { layer: 'E-LIGHT', label: '照明开关(黄/走顶)', aci: 2, ltype: 'DASHED', colorLight: '#c48a00', colorBlue: '#ffd95a' },
-  network: { layer: 'E-NET', label: '弱电网络(绿/分槽)', aci: 3, ltype: 'CONTINUOUS', colorLight: '#1c8a4e', colorBlue: '#6ce5a3' }
+  water: { layer: 'M-WATER', label: '给排水(蓝)', aci: 5, ltype: 'DASHED', colorLight: '#1565c0', colorBlue: '#60b5ff' },
+  power: { layer: 'E-POWER', label: '强电(橙)', aci: 30, ltype: 'CONTINUOUS', colorLight: '#d85b0a', colorBlue: '#ff9d4d' },
+  light: { layer: 'E-LIGHT', label: '照明与开关(黄)', aci: 2, ltype: 'DASHED', colorLight: '#c48a00', colorBlue: '#ffd95a' },
+  network: { layer: 'E-NET', label: '弱电(绿)', aci: 3, ltype: 'CONTINUOUS', colorLight: '#1c8a4e', colorBlue: '#6ce5a3' }
 }
 
 const DXF_LAYERS = [
@@ -76,21 +79,6 @@ function axisLetter(idx) {
 function getEffectiveRoutes(project) {
   if (Array.isArray(project?.routes) && project.routes.length > 0) return project.routes
   return []
-}
-
-// Courtyards can overlap the adjacent storey's vertical band. Prefer the owning
-// floor for local runs, retaining height-based clipping for genuine risers.
-function routeOnLevel(project,rt,level,min,max) {
-  const owner=project.rooms.find(r=>r.id===rt.room)
-  if(owner) {
-    if(roomLevel(owner)===level) return true
-    const rooms=project.rooms.filter(r=>roomLevel(r)===roomLevel(owner))
-    const bottom=Math.min(...rooms.map(roomElevation))-.001
-    const top=Math.max(...rooms.map(r=>roomElevation(r)+r.height))+.001
-    if(rt.points.every(([,y])=>y>=bottom && y<=top)) return false
-  }
-  const heights=rt.points.map(p=>p[1])
-  return Math.min(...heights)<=max && Math.max(...heights)>=min
 }
 
 /** 汇总全屋施工明细表（房间面积、门窗表、水电回路表），供 DXF/SVG 图表与前端预览共用。 */
@@ -146,10 +134,8 @@ export function collectCadSchedules(project, { level = null } = {}) {
   }
   const openingRows = [...openingMap.values()].map(o => ({ ...o, rooms: [...o.rooms].join('、') }))
 
-  const elevMin = rooms.length ? Math.min(...rooms.map(roomElevation)) - 0.25 : -Infinity
-  const elevMax = rooms.length ? Math.max(...rooms.map(r => roomElevation(r) + r.height)) + 0.25 : Infinity
   const mepRows = routes
-    .filter(rt => level == null || routeOnLevel(project,rt,level,elevMin,elevMax))
+    .filter(rt => level == null || routeOnLevel(project, rt, level))
     .map((rt, idx) => {
       const pts = rt.points || []
       let len = 0
@@ -194,9 +180,61 @@ function makeControlArc(layer, x1, y1, x2, y2, bulge = 0.24) {
     : { layer, cx, cy, r, a1: a2, a2: a1, dash: true }
 }
 
+/** 估算文字宽度：汉字按一个字高，其余按 0.56。 */
+const textWidth = (text, h) => [...text].reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 1 : .56), 0) * h
+/** 放不下时缩小字高。 */
+const fitText = (text, h, width) => Math.min(h, Math.floor(h * width / textWidth(text, h) * 10) / 10)
+const textBox = t => { const w = textWidth(t.text, t.h * 1.05), h = t.h * 1.25; return [t.align === 'center' ? t.x - w / 2 : t.x, t.y - h / 2, w, h] }
+const boxesHit = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
+
+/** 点位旁写编号，挑不压字的位置，挪远时补一条引线。kept 为已占用的矩形。 */
+function labelPoints(marks, kept, { texts, addLine }, [left, right]) {
+  for (const m of marks) kept.push([m.x - m.r, m.y - m.r, m.r * 2, m.r * 2])
+  for (const m of [...marks].sort((a, b) => b.y - a.y || a.x - b.x)) {
+    let best
+    for (const dy of [0, 130, -130, 260, -260, 390, -390, 520, -520]) for (const side of [1, -1]) {
+      const w = textWidth(m.text, m.h * 1.05), t = { layer: m.layer, h: m.h, text: m.text, align: 'left', x: m.x + (side > 0 ? m.r + 28 : -m.r - 28 - w), y: m.y + dy }
+      const cost = Math.abs(dy) + (side < 0 ? 20 : 0) + (t.x < left || t.x + w > right ? 900 : 0) + kept.filter(k => boxesHit(k, textBox(t))).length * 2000
+      if (!best || cost < best.cost) best = { cost, t, dy, end: side > 0 ? t.x : t.x + w }
+    }
+    texts.push(best.t)
+    kept.push(textBox(best.t))
+    if (best.dy) addLine(m.layer, m.x, m.y, best.end, best.t.y)
+  }
+}
+
+/** 房间里实墙或被隔墙封住的墙。 */
+const solidWalls = room => roomWalls(room).filter(w => !room.openWalls?.includes(w.index) || w.index in (room._backedWalls || {}))
+const wallDistance = (w, x, z) => (x - w.a[0]) * w.inward[0] + (z - w.a[1]) * w.inward[1]
+
+/** 一间房的灯位：照明回路上的灯、家具里的灯具，以及三维画面的默认筒灯。回路已有顶棚灯位时不再画默认筒灯。 */
+function roomLamps(project, room, data, terminals) {
+  if (['courtyard', 'terrace'].includes(room.kind)) return { lamps: terminals.filter(t => t.room === room.id && t.role === 'lamp'), downs: [] }
+  const b = roomBounds(room), lamps = terminals.filter(t => t.room === room.id && t.role === 'lamp')
+  const half = (project.wallThicknessMm || 180) / 2000
+  const downs = lamps.some(t => t.height > room.height - .5) ? [] : (data._lights || []).filter(l => l.kind === 'down').map(l => ({ x: b.x + l.at[0], z: b.z + l.at[2] }))
+    .filter(q => !room.ceiling || solidWalls(data).every(w => wallDistance(w, q.x, q.z) > ceilingSize(room, half).width + half + .06))
+    .filter(q => !(data._ceilingHoles || []).some(h => q.x > h.x - .1 && q.x < h.x + h.width + .1 && q.z > h.z - .1 && q.z < h.z + h.depth + .1))
+  const items = furnishings(project, room).filter(i => /吊灯|吸顶灯|顶灯|壁灯/.test(i.name)).map(i => ({ x: b.x + i.position[0], z: b.z + i.position[2] }))
+  return { lamps: [...lamps, ...items.filter(q => !lamps.some(t => Math.hypot(t.x - q.x, t.z - q.z) < .8))], downs }
+}
+
+/** 三角面的外轮廓：只出现一次的边。level 给定时只取该高度的面。 */
+function outlineEdges(positions, level = null) {
+  const edges = new Map(), key = v => v.map(n => Math.round(n * 500)).join()
+  for (let i = 0; i < positions.length; i += 9) {
+    const tri = [0, 3, 6].map(k => positions.slice(i + k, i + k + 3))
+    if (level != null && tri.some(v => Math.abs(v[1] - level) > .002)) continue
+    for (let k = 0; k < 3; k++) {
+      const a = tri[k], b = tri[(k + 1) % 3], id = [key(a), key(b)].sort().join('|')
+      edges.set(id, edges.has(id) ? null : [a, b])
+    }
+  }
+  return [...edges.values()].filter(Boolean)
+}
+
 /** 构造单张图纸所需的建筑、门窗、轴网、尺寸、家具、天花吊顶、开关灯控与水电图元（坐标单位：毫米）。 */
 function buildSheetPrimitives(project, floorRooms, allRoutes, sheetKind, options = {}) {
-  if (sheetKind === 'elevation') return buildElevationSheet(project, floorRooms, options)
   if (sheetKind === 'demolition') return buildDemolitionSheet(project, floorRooms, options)
   const lv = roomLevel(floorRooms[0])
   const wallT = Math.max(80, Math.min(360, Number(project.wallThicknessMm ?? options.wallThicknessMm ?? 180)))
@@ -517,165 +555,92 @@ function buildSheetPrimitives(project, floorRooms, allRoutes, sheetKind, options
     }
   }
 
-  // 3.5 天花吊顶布置图（二级吊顶灯槽、窗帘盒、中央空调送回风口、筒灯与主吊灯点位）
+  // 3.5 天花吊顶与开关图：边吊、灯槽、风口、灯位和开关都取自设计模型与照明回路，没有数据就不画
+  const switches = []
+  let defaultDowns = 0
   if (showCeiling || showSwitch) {
-    const drawLampMain = (cx, cy, layer = 'E-LIGHT') => {
-      circles.push({ layer, cx, cy, r: 145 })
-      addLine(layer, cx - 102, cy - 102, cx + 102, cy + 102)
-      addLine(layer, cx - 102, cy + 102, cx + 102, cy - 102)
+    const { model, terminals } = options.source
+    const lampSymbol = (x, z) => {
+      const [cx, cy] = toCad(x, z)
+      circles.push({ layer: 'E-LIGHT', cx, cy, r: 110 })
+      addLine('E-LIGHT', cx - 78, cy - 78, cx + 78, cy + 78)
+      addLine('E-LIGHT', cx - 78, cy + 78, cx + 78, cy - 78)
     }
-    const drawSpot = (cx, cy, layer = 'E-LIGHT') => {
-      circles.push({ layer, cx, cy, r: 72 })
-      circles.push({ layer, cx, cy, r: 24, fill: true })
-    }
-    const drawSwitchSym = (sx, sy, label) => {
-      circles.push({ layer: 'E-SW-LINK', cx: sx, cy: sy, r: 78 })
-      addLine('E-SW-LINK', sx + 45, sy + 55, sx + 175, sy + 185)
-      addLine('E-SW-LINK', sx + 115, sy + 125, sx + 175, sy + 105)
-      if (/2|双/.test(label)) addLine('E-SW-LINK', sx + 145, sy + 155, sx + 205, sy + 135)
-      texts.push({ layer: 'E-SW-LINK', x: sx + 220, y: sy + 185, h: 120, text: label, align: 'left' })
-    }
-
     for (const room of floorRooms) {
-      if (['courtyard', 'terrace'].includes(room.kind)) continue
-      const b = roomBounds(room)
-      const [x0, yTop] = toCad(b.x, b.z)
-      const [x1, yBot] = toCad(b.maxX, b.maxZ)
-      const rw = x1 - x0, rh = yTop - yBot
-      const [rcx, rcy] = toCad(b.x + b.width * 0.5, b.z + b.depth * 0.5)
-
-      // 吊顶反光灯槽内框 + 空调送回风口 + 窗帘盒（仅天花图）
-      const inset = Math.min(420, rw * 0.16, rh * 0.16)
-      if (showCeiling && rw > 1200 && rh > 1200) {
-        addRect('A-CEIL', x0 + inset, yBot + inset, rw - inset * 2, rh - inset * 2)
-        addRect('A-CEIL-COVE', x0 + inset + 90, yBot + inset + 90, rw - (inset + 90) * 2, rh - (inset + 90) * 2, true)
-        const ceilH = Math.round((room.height - 0.14) * 1000)
-        texts.push({ layer: 'A-CEIL', x: rcx, y: rcy - 320, h: 135, text: `二级吊顶完成面 H=${ceilH}mm`, align: 'center' })
-        // 中央空调线型风口
-        if (rw > 2200) {
-          const ventW = Math.min(1200, rw * 0.36)
-          addRect('A-CEIL', rcx - ventW / 2, yTop - inset + 40, ventW, 140)
-          addLine('A-CEIL', rcx - ventW / 2, yTop - inset + 110, rcx + ventW / 2, yTop - inset + 110)
-          texts.push({ layer: 'A-CEIL', x: rcx, y: yTop - inset + 230, h: 95, text: 'AC 送/回风口', align: 'center' })
-        }
-        // 靠窗墙体标出 200mm 暗藏电动窗帘盒
-        const walls = roomWalls(room)
-        for (const o of room.openings || []) {
-          if (o.kind !== 'window' || !walls[o.wall]) continue
-          const wObj = walls[o.wall]
-          const [waX, waY] = toCad(wObj.a[0], wObj.a[1])
-          const [wbX, wbY] = toCad(wObj.b[0], wObj.b[1])
-          const cnx = wObj.inward[0], cny = -wObj.inward[1]
-          addLine('A-CEIL', waX + cnx * 200, waY + cny * 200, wbX + cnx * 200, wbY + cny * 200, true)
-        }
+      const data = model.rooms.find(r => r.id === room.id), b = roomBounds(room)
+      const { lamps, downs } = roomLamps(project, room, data, terminals)
+      defaultDowns += downs.length
+      for (const q of lamps) lampSymbol(q.x, q.z)
+      for (const q of downs) {
+        const [cx, cy] = toCad(q.x, q.z)
+        circles.push({ layer: 'E-LIGHT', cx, cy, r: 60 }, { layer: 'E-LIGHT', cx, cy, r: 20, fill: true })
       }
-
-      // 房间顶棚灯具阵列（主灯 + 防眩筒灯）
-      const fixtures = []
-      if (room.kind === 'open_hall') {
-        const p1 = toCad(b.x + b.width * 0.56, b.z + b.depth * 0.78)
-        const p2 = toCad(b.x + b.width * 0.65, b.z + b.depth * 0.48)
-        const p3 = toCad(b.x + b.width * 0.28, b.z + b.depth * 0.16)
-        drawLampMain(p1[0], p1[1])
-        // 餐桌雪花石线性主吊灯
-        addRect('E-LIGHT', p2[0] - 90, p2[1] - 750, 180, 1500)
-        drawLampMain(p2[0], p2[1])
-        drawSpot(p3[0], p3[1])
-        fixtures.push(p1, p2, p3)
-      } else {
-        drawLampMain(rcx, rcy)
-        fixtures.push([rcx, rcy])
-        if (rw > 2400 && rh > 2400) {
-          for (const fx of [x0 + inset + 320, x1 - inset - 320]) {
-            for (const fy of [yBot + inset + 320, yTop - inset - 320]) {
-              drawSpot(fx, fy)
-              fixtures.push([fx, fy])
-            }
+      if (!showCeiling) continue
+      if (data._ceiling?.length) {
+        const { width, drop } = ceilingSize(room, (project.wallThicknessMm || 180) / 2000), bottom = roomElevation(room) + room.height - drop
+        for (const part of data._ceiling) {
+          if (!['plaster', 'led'].includes(part.material)) continue
+          for (const edge of outlineEdges(part.positions, part.material === 'plaster' ? bottom : null)) {
+            const [p, q] = edge.map(v => toCad(v[0], v[2]))
+            addLine(part.material === 'led' ? 'A-CEIL-COVE' : 'A-CEIL', ...p, ...q, part.material === 'led')
           }
         }
+        const [cx, cy] = toCad(...roomCentroid(room))
+        texts.push({ layer: 'A-CEIL', x: cx, y: cy - 420, h: 105, text: `边吊宽 ${Math.round(width * 1000)} 下挂 ${Math.round(drop * 1000)} 底 H${Math.round((room.height - drop) * 1000)}`, align: 'center' })
       }
-
-      // 开关灯具控制虚线图：门旁开关 -> 灯具弧形虚线 + 卧室床头双控
-      if (showSwitch) {
-        const walls = roomWalls(room)
-        const door = (room.openings || []).find(o => o.kind === 'door' || o.kind === 'archway')
-        let swPt
-        if (door && walls[door.wall]) {
-          const wObj = walls[door.wall]
-          const u = Math.min(wObj.length - 0.18, Math.max(0.18, door.offset + door.width + 0.18))
-          swPt = toCad(wObj.a[0] + wObj.dir[0] * u + wObj.inward[0] * 0.12, wObj.a[1] + wObj.dir[1] * u + wObj.inward[1] * 0.12)
-        } else {
-          swPt = [x0 + 240, yTop - 320]
-        }
-        const swLbl = room.kind === 'sleep' ? 'S2双控' : fixtures.length > 2 ? 'S3三开' : 'S1单控'
-        drawSwitchSym(swPt[0], swPt[1], swLbl)
-        // 连接门旁开关到主灯与首颗筒灯
-        const mainF = fixtures[0]
-        const arc1 = makeControlArc('E-SW-LINK', swPt[0], swPt[1], mainF[0], mainF[1], 0.22)
-        if (arc1) arcs.push(arc1)
-        for (let fi = 1; fi < fixtures.length; fi++) {
-          const prev = fi === 1 ? swPt : fixtures[fi - 1]
-          const arcN = makeControlArc('E-SW-LINK', prev[0], prev[1], fixtures[fi][0], fixtures[fi][1], 0.16)
-          if (arcN) arcs.push(arcN)
-        }
-        // 卧室增加床头双控开关并虚弧连至主灯
-        if (room.kind === 'sleep') {
-          const bedSw = toCad(b.maxX - 0.22, b.z + b.depth * 0.45)
-          drawSwitchSym(bedSw[0], bedSw[1], 'S2床头双控')
-          const arcBed = makeControlArc('E-SW-LINK', bedSw[0], bedSw[1], mainF[0], mainF[1], -0.24)
-          if (arcBed) arcs.push(arcBed)
-        }
+      for (const item of furnishings(project, room)) {
+        if (!/风口|排风/.test(item.name)) continue
+        const turned = Math.abs(Math.sin(item.rotation?.[1] || 0)) > .7, [sx, , sz] = item.scale || [1, 1, 1]
+        const w = turned ? item.size[2] * sz : item.size[0] * sx, d = turned ? item.size[0] * sx : item.size[2] * sz
+        const [x, y] = toCad(b.x + item.position[0] - w / 2, b.z + item.position[2] + d / 2)
+        addRect('A-CEIL', x, y, mm(w), mm(d))
+        const label = /新风/.test(item.name) ? '新风' : /排风/.test(item.name) ? '排风' : /回风/.test(item.name) ? '回风' : '出风'
+        texts.push({ layer: 'A-CEIL', x: x + mm(w) / 2, y: y + (turned ? mm(d) / 2 : -90), h: 90, text: label, align: 'center' })
       }
+    }
+    if (showSwitch) {
+      const onFloor = terminals.filter(t => t.level === lv)
+      switches.push(...onFloor.filter(t => t.role === 'switch'))
+      for (const t of switches) {
+        const [cx, cy] = toCad(t.x, t.z)
+        circles.push({ layer: 'E-SW-LINK', cx, cy, r: 70, fill: true })
+      }
+      // 同一回路里，灯连到最近的开关。控制关系以点位名称为准。
+      for (const lamp of onFloor.filter(t => t.role === 'lamp')) {
+        const near = switches.filter(t => t.route === lamp.route).sort((p, q) => Math.hypot(p.x - lamp.x, p.z - lamp.z) - Math.hypot(q.x - lamp.x, q.z - lamp.z))[0]
+        const arc = near && makeControlArc('E-SW-LINK', ...toCad(near.x, near.z), ...toCad(lamp.x, lamp.z), .18)
+        if (arc) arcs.push(arc)
+      }
+      labelPoints(switches.map(t => { const [x, y] = toCad(t.x, t.z); return { x, y, r: 75, h: 105, layer: 'E-SW-LINK', text: t.id } }), texts.filter(t => !t.rot).map(textBox), { texts, addLine }, [-200, modelW + 900])
     }
   }
 
   // 4. 给排水、强电、照明、弱电施工图元（含立管双圈、开关/插座/灯具/AP 工程图例符号）
   const mepUsed = []
   if (showMep && allRoutes.length) {
-    const elevMin = Math.min(...floorRooms.map(roomElevation)) - 0.2
-    const elevMax = Math.max(...floorRooms.map(r => roomElevation(r) + r.height)) + 0.2
-    for (const rt of allRoutes) {
-      if (!routeOnLevel(project,rt,lv,elevMin,elevMax)) continue
-      const meta = MEP_META[rt.kind]
+    for (const { route, lines: runs, risers, terminals } of routeSymbols(project, lv)) {
+      const meta = MEP_META[route.kind]
       if (!meta) continue
-      const pts = rt.points || []
-      let hit = false
-      for (let i = 0; i < pts.length - 1; i++) {
-        const a = pts[i], b = pts[i + 1]
-        const inBand = (a[1] >= elevMin && a[1] <= elevMax) || (b[1] >= elevMin && b[1] <= elevMax) ||
-          (Math.min(a[1], b[1]) <= elevMin && Math.max(a[1], b[1]) >= elevMax)
-        if (!inBand) continue
-        hit = true
-        const [ax, ay] = toCad(a[0], a[2])
-        const [bx, by] = toCad(b[0], b[2])
-        const hDist = Math.hypot(b[0] - a[0], b[2] - a[2])
-        const vDist = Math.abs(b[1] - a[1])
-        if (hDist > 0.02) {
-          const isCeil = Math.min(a[1], b[1]) > elevMin + 1.8
-          addLine(meta.layer, ax, ay, bx, by, isCeil)
-        } else if (vDist > 1.8) {
-          // 跨层立管双圈符号
-          circles.push({ layer: meta.layer, cx: ax, cy: ay, r: 150 })
-          circles.push({ layer: meta.layer, cx: ax, cy: ay, r: 70, fill: true })
-        } else if (vDist > 0.15) {
-          // 末端功能点位工程符号
-          if (rt.kind === 'light') {
-            circles.push({ layer: meta.layer, cx: bx, cy: by, r: 105 })
-            addLine(meta.layer, bx - 75, by - 75, bx + 75, by + 75)
-            addLine(meta.layer, bx - 75, by + 75, bx + 75, by - 75)
-          } else if (rt.kind === 'power') {
-            circles.push({ layer: meta.layer, cx: bx, cy: by, r: 95 })
-            addLine(meta.layer, bx - 95, by, bx + 95, by)
-          } else if (rt.kind === 'water') {
-            circles.push({ layer: meta.layer, cx: bx, cy: by, r: 85, fill: true })
-          } else {
-            addRect(meta.layer, bx - 85, by - 85, 170, 170)
-          }
-        }
+      for (const { from, to, ceiling } of runs) addLine(meta.layer, ...toCad(from[0], from[2]), ...toCad(to[0], to[2]), ceiling)
+      for (const at of risers) {
+        const [cx, cy] = toCad(...at)
+        circles.push({ layer: meta.layer, cx, cy, r: 150 }, { layer: meta.layer, cx, cy, r: 70, fill: true })
       }
-      if (hit) mepUsed.push(rt)
+      // 末端点位符号
+      for (const t of terminals) {
+        const [cx, cy] = toCad(t.x, t.z)
+        if (route.kind === 'light') {
+          circles.push({ layer: meta.layer, cx, cy, r: 105 })
+          addLine(meta.layer, cx - 75, cy - 75, cx + 75, cy + 75)
+          addLine(meta.layer, cx - 75, cy + 75, cx + 75, cy - 75)
+        } else if (route.kind === 'power') {
+          circles.push({ layer: meta.layer, cx, cy, r: 95 })
+          addLine(meta.layer, cx - 95, cy, cx + 95, cy)
+        } else if (route.kind === 'water') circles.push({ layer: meta.layer, cx, cy, r: 85, fill: true })
+        else addRect(meta.layer, cx - 85, cy - 85, 170, 170)
+      }
+      mepUsed.push(route)
     }
-
   }
 
   // 5. 工程图框、指北针、图例与图签
@@ -687,7 +652,7 @@ function buildSheetPrimitives(project, floorRooms, allRoutes, sheetKind, options
   const frameX = -padL
   const frameY = -padB
   const frameW = modelW + padL + padR
-  const frameH = Math.max(modelH + padB + padT, mepUsed.length ? 8800 + mepUsed.length * 185 : 0)
+  const frameH = Math.max(modelH + padB + padT, mepUsed.length ? 8800 + mepUsed.length * 185 : 0, switches.length ? 7600 + switches.length * 185 : 0)
 
   addRect('A-TITLE', frameX, frameY, frameW, frameH)
   addRect('A-TITLE', frameX + 180, frameY + 180, frameW - 360, frameH - 360)
@@ -724,33 +689,36 @@ function buildSheetPrimitives(project, floorRooms, allRoutes, sheetKind, options
     })
     texts.push({ layer: 'A-TITLE', x: lx + 1100, y: lyTop - 2500, h: 155, text: '排水点位待现场核实', align: 'left' })
     addLine('A-TITLE', lx, lyTop - 2840, lx + 3600, lyTop - 2840)
-    texts.push({ layer: 'A-TITLE', x: lx + 180, y: lyTop - 3140, h: 135, text: '双圈=跨层立管  ⊗=照明/地漏  ○=插座', align: 'left' })
-    texts.push({ layer: 'A-TITLE', x: lx + 180, y: lyTop - 3440, h: 135, text: '实线=走地/下返  虚线=走顶/排水坡管', align: 'left' })
+    texts.push({ layer: 'A-TITLE', x: lx + 180, y: lyTop - 3140, h: 135, text: '双圈=立管  ⊗=灯与开关  ○=插座与设备电源', align: 'left' })
+    texts.push({ layer: 'A-TITLE', x: lx + 180, y: lyTop - 3440, h: 135, text: '实线=墙内、柜内或地面  虚线=吊顶内', align: 'left' })
     texts.push({ layer: 'A-TITLE', x: lx + 180, y: lyTop - 3740, h: 135, text: `本层回路数：${mepUsed.length} 路 · 现场复核`, align: 'left' })
   } else if (showCeiling || showSwitch) {
     const lx = modelW + 1700
     const lyTop = frameY + frameH - 1800
     addRect('A-TITLE', lx, lyTop - 3200, 3600, 3200)
-    texts.push({ layer: 'A-TITLE', x: lx + 1800, y: lyTop - 260, h: 210, text: showSwitch ? '开关灯具控制图例' : '天花吊顶布置图例', align: 'center' })
+    texts.push({ layer: 'A-TITLE', x: lx + 1800, y: lyTop - 260, h: 210, text: showSwitch ? '开关与灯具图例' : '天花吊顶布置图例', align: 'center' })
     addLine('A-TITLE', lx, lyTop - 480, lx + 3600, lyTop - 480)
     circles.push({ layer: 'E-LIGHT', cx: lx + 480, cy: lyTop - 860, r: 110 })
     addLine('E-LIGHT', lx + 402, lyTop - 938, lx + 558, lyTop - 782)
     addLine('E-LIGHT', lx + 402, lyTop - 782, lx + 558, lyTop - 938)
-    texts.push({ layer: 'A-TITLE', x: lx + 920, y: lyTop - 860, h: 150, text: '主吊灯 / 雪花石艺术灯', align: 'left' })
+    texts.push({ layer: 'A-TITLE', x: lx + 920, y: lyTop - 860, h: 150, text: '吊灯 / 顶灯 / 壁灯', align: 'left' })
     circles.push({ layer: 'E-LIGHT', cx: lx + 480, cy: lyTop - 1340, r: 72 })
     circles.push({ layer: 'E-LIGHT', cx: lx + 480, cy: lyTop - 1340, r: 24, fill: true })
-    texts.push({ layer: 'A-TITLE', x: lx + 920, y: lyTop - 1340, h: 150, text: '防眩深杯筒灯 / 射灯', align: 'left' })
+    texts.push({ layer: 'A-TITLE', x: lx + 920, y: lyTop - 1340, h: 150, text: '筒灯（三维画面默认位置）', align: 'left' })
     if (showSwitch) {
-      addLine('E-SW-LINK', lx + 240, lyTop - 1840, lx + 740, lyTop - 1840, true)
-      texts.push({ layer: 'A-TITLE', x: lx + 920, y: lyTop - 1840, h: 150, text: '开关控制逻辑虚线', align: 'left' })
-      texts.push({ layer: 'A-TITLE', x: lx + 180, y: lyTop - 2360, h: 140, text: 'S1=单控  S2=卧室双控  S3=多路面板', align: 'left' })
-      texts.push({ layer: 'A-TITLE', x: lx + 180, y: lyTop - 2740, h: 140, text: '所有开关盒安装高度 1300mm，预留零线', align: 'left' })
+      circles.push({ layer: 'E-SW-LINK', cx: lx + 480, cy: lyTop - 1840, r: 70, fill: true })
+      texts.push({ layer: 'A-TITLE', x: lx + 920, y: lyTop - 1840, h: 150, text: '开关（编号见下表）', align: 'left' })
+      addLine('E-SW-LINK', lx + 240, lyTop - 2330, lx + 740, lyTop - 2330, true)
+      texts.push({ layer: 'A-TITLE', x: lx + 920, y: lyTop - 2330, h: 150, text: '同一照明回路', align: 'left' })
+      texts.push({ layer: 'A-TITLE', x: lx + 180, y: lyTop - 2820, h: 135, text: '位置与高度取自照明回路', align: 'left' })
+      const rows = switches.length ? switches.map(t => `${t.id}  ${t.use}  H${Math.round(t.height * 1000)}`) : ['本层照明回路里没有开关点位，未画开关']
+      rows.forEach((text, i) => texts.push({ layer: 'E-SW-LINK', x: lx, y: lyTop - 3500 - i * 185, h: fitText(text, 120, 3700), text, align: 'left' }))
     } else {
       addLine('A-CEIL-COVE', lx + 240, lyTop - 1840, lx + 740, lyTop - 1840, true)
-      texts.push({ layer: 'A-TITLE', x: lx + 920, y: lyTop - 1840, h: 150, text: '2700K 暗藏线性反光灯槽', align: 'left' })
+      texts.push({ layer: 'A-TITLE', x: lx + 920, y: lyTop - 1840, h: 150, text: `${project.kelvin ? project.kelvin + 'K ' : ''}暗藏线性反光灯槽`, align: 'left' })
       addRect('A-CEIL', lx + 240, lyTop - 2400, 500, 140)
-      texts.push({ layer: 'A-TITLE', x: lx + 920, y: lyTop - 2330, h: 150, text: '中央空调极窄送/回风口', align: 'left' })
-      texts.push({ layer: 'A-TITLE', x: lx + 180, y: lyTop - 2820, h: 135, text: '轻钢龙骨双层耐水石膏板 · 窗帘盒宽200mm', align: 'left' })
+      texts.push({ layer: 'A-TITLE', x: lx + 920, y: lyTop - 2330, h: 150, text: '空调、新风、排风口', align: 'left' })
+      texts.push({ layer: 'A-TITLE', x: lx + 180, y: lyTop - 2820, h: 135, text: '边吊宽度与下挂见各房间，未标的为平顶', align: 'left' })
     }
   }
 
@@ -769,17 +737,18 @@ function buildSheetPrimitives(project, floorRooms, allRoutes, sheetKind, options
   const dateTxt = new Date().toISOString().slice(0, 10)
   const titleSheet = `${formatLevel(lv)} ${SHEET_LABELS[sheetKind] || sheetKind}`
 
-  texts.push({ layer: 'A-TITLE', x: tbX + 180, y: tbY + 900, h: 210, text: `项目：${project.title || 'Villa Canvas'}`, align: 'left' })
-  texts.push({ layer: 'A-TITLE', x: tbX + 180, y: tbY + 300, h: 200, text: `图名：${titleSheet}`, align: 'left' })
+  texts.push({ layer: 'A-TITLE', x: tbX + 180, y: tbY + 900, h: fitText(`项目：${project.title || 'Villa Canvas'}`, 210, tbW * .56 - 330), text: `项目：${project.title || 'Villa Canvas'}`, align: 'left' })
+  texts.push({ layer: 'A-TITLE', x: tbX + 180, y: tbY + 300, h: fitText(`图名：${titleSheet}`, 200, tbW * .56 - 330), text: `图名：${titleSheet}`, align: 'left' })
   texts.push({ layer: 'A-TITLE', x: tbX + tbW * 0.56 + 150, y: tbY + 900, h: 165, text: `楼层：${formatLevel(lv)}`, align: 'left' })
   texts.push({ layer: 'A-TITLE', x: tbX + tbW * 0.56 + 150, y: tbY + 300, h: 165, text: `面积：${floorArea} m²`, align: 'left' })
   texts.push({ layer: 'A-TITLE', x: tbX + tbW * 0.80 + 140, y: tbY + 900, h: 155, text: `比例 ${scaleTxt}`, align: 'left' })
-  texts.push({ layer: 'A-TITLE', x: tbX + tbW * 0.80 + 140, y: tbY + 300, h: 155, text: `单位 mm · ${dateTxt}`, align: 'left' })
+  texts.push({ layer: 'A-TITLE', x: tbX + tbW * 0.80 + 140, y: tbY + 300, h: fitText(`单位 mm · ${dateTxt}`, 155, tbW * .2 - 250), text: `单位 mm · ${dateTxt}`, align: 'left' })
 
   return {
     title: titleSheet,
     level: lv,
     sheetKind,hatches,
+    note: defaultDowns ? ' · 筒灯为默认位置，待灯光设计确认' : '',
     bounds: { x: frameX, y: frameY, w: frameW, h: frameH },
     lines,
     arcs,
@@ -922,9 +891,8 @@ function buildDemolitionSheet(project, floorRooms, options = {}) {
 
 /** 生成室内主要墙面真实毫米比例展开立面图（支持指定任意房间输出完整 A/B/C/D 四面立面）。 */
 function buildElevationSheet(project, floorRooms, options = {}) {
-  const focusRoom = options.elevationRoomId ? floorRooms.find(r => r.id === options.elevationRoomId) : null
-  const indoor = floorRooms.filter(r => !['courtyard', 'terrace'].includes(r.kind))
-  const list = focusRoom ? [focusRoom] : (indoor.length ? indoor : floorRooms)
+  const room = floorRooms[0], { model, terminals } = options.source
+  const data = model.rooms.find(r => r.id === room.id)
   const lines = []
   const arcs = []
   const circles = []
@@ -937,7 +905,7 @@ function buildElevationSheet(project, floorRooms, options = {}) {
     addLine(layer, x, y + h, x, y, dash)
   }
 
-  // 若指定了单房间则输出该房间完整 A/B/C/D 全墙面立面；否则每间挑 2 面代表墙
+  // 逐面实墙出图，再加上立在房间里的通高隔墙
   const panels = []
   const dirLabel = wall => {
     const [nx, nz] = wall.inward
@@ -946,61 +914,49 @@ function buildElevationSheet(project, floorRooms, options = {}) {
     if (nx > 0.5) return '西墙立面'
     return '东墙立面'
   }
-  for (const room of list) {
-    const walls = roomWalls(room).filter(w => !room.openWalls?.includes(w.index))
-    if (!walls.length) continue
-    const byOpening = new Map()
-    for (const o of room.openings || []) {
-      if (!byOpening.has(o.wall)) byOpening.set(o.wall, [])
-      byOpening.get(o.wall).push(o)
-    }
-    if (focusRoom) {
-      const sorted = [...walls].sort((a, b) => a.index - b.index)
-      let markedFeature = false
-      for (const w of sorted) {
-        const ops = byOpening.get(w.index) || []
-        const isFeat = !markedFeature && ops.length === 0
-        if (isFeat) markedFeature = true
-        panels.push({ room, wall: w, openings: ops, isFeature: isFeat })
-      }
-    } else {
-      const sorted = [...walls].sort((a, b) => b.length - a.length)
-      const featureWall = sorted.find(w => !(byOpening.get(w.index)?.length)) || sorted[0]
-      const secondWall = sorted.find(w => w.index !== featureWall.index && byOpening.get(w.index)?.length) || sorted.find(w => w.index !== featureWall.index)
-      panels.push({ room, wall: featureWall, openings: byOpening.get(featureWall.index) || [], isFeature: true })
-      if (secondWall) panels.push({ room, wall: secondWall, openings: byOpening.get(secondWall.index) || [], isFeature: false })
+  for (const wall of solidWalls(data)) panels.push({ room, wall, openings: (room.openings || []).filter(o => o.wall === wall.index) })
+  for (const w of project.walls || []) {
+    if (roomLevel(w) !== roomLevel(room) || w.arc || w.height < 2.2 || Math.abs((w.elevation ?? roomElevation(room)) - roomElevation(room)) > .1) continue
+    const length = Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1]), dir = [(w.b[0] - w.a[0]) / length, (w.b[1] - w.a[1]) / length]
+    if (length < .6) continue
+    for (const side of [1, -1]) {
+      const inward = [-dir[1] * side, dir[0] * side]
+      if (!pointInPolygon((w.a[0] + w.b[0]) / 2 + inward[0] * .2, (w.a[1] + w.b[1]) / 2 + inward[1] * .2, roomContour(room))) continue
+      // 与房间墙一致：站在房间里看，从左到右。
+      const flip = side < 0, openings = (w.openings || []).map(o => flip ? { ...o, offset: length - o.offset - o.width } : o)
+      panels.push({ room, partition: true, openings, wall: { index: -1, a: flip ? w.b : w.a, b: flip ? w.a : w.b, dir: flip ? dir.map(v => -v) : dir, inward, length } })
     }
   }
 
-  const colGap = 2400
-  const rowGap = 2100
-  const maxSpanW = Math.max(4600, ...panels.map(p => mm(p.wall.length)))
-  const maxSpanH = Math.max(3200, ...panels.map(p => mm(p.room.height)))
-  const cellW = maxSpanW + 1400
-  const cellH = maxSpanH + 1400
-  const cols = panels.length > 1 ? 2 : 1
-  const rowsCount = Math.ceil(panels.length / cols)
-  const contentW = cols * cellW + (cols - 1) * colGap
-  const contentH = rowsCount * cellH + (rowsCount - 1) * rowGap
+  // 按墙宽依次排布，排满一行换行
+  const maxSpanW = Math.max(3300, ...panels.map(p => mm(p.wall.length))), cellH = Math.max(3200, mm(room.height)) + 1400
+  const limit = Math.max(maxSpanW + 1500, 11500), place = []
+  let cursor = 0, row = 0, contentW = 0
+  for (const p of panels) {
+    const w = Math.max(mm(p.wall.length), 3300) + 1500
+    if (cursor && cursor + w > limit) { row++; cursor = 0 }
+    place.push([cursor + (w - mm(p.wall.length)) / 2 + 150, row])
+    cursor += w
+    contentW = Math.max(contentW, cursor)
+  }
+  const contentH = (row + 1) * cellH
+  const shown = new Set()
 
   panels.forEach((p, idx) => {
-    const col = idx % cols
-    const row = Math.floor(idx / cols)
-    const ox = col * (cellW + colGap) + 900
-    const oy = contentH - (row + 1) * cellH - row * rowGap + 550
+    const [ox, rowAt] = place[idx], oy = contentH - (rowAt + 1) * cellH + 750
     const wMm = mm(p.wall.length)
     const hMm = mm(p.room.height)
-    const coveH = 140
+    const coveH = data._ceiling?.length ? mm(ceilingSize(p.room, (project.wallThicknessMm || 180) / 2000).drop) : 0
     const baseH = 100
     const scaleX = wMm / Math.max(1, mm(p.wall.length))
     const code = String.fromCharCode(65 + (idx % 26))
 
-    // 墙体主外轮廓 + 地坪基准线 + 踢脚线 + 吊顶灯槽线
+    // 墙体主外轮廓 + 地坪基准线 + 踢脚线 + 边吊底线
+    const firstText = texts.length, labels = []
     addRect('A-ELEV', ox, oy, wMm, hMm)
     addLine('A-WALL', ox - 320, oy, ox + wMm + 320, oy)
     addLine('A-ELEV', ox, oy + baseH, ox + wMm, oy + baseH)
-    addLine('A-CEIL', ox, oy + hMm - coveH, ox + wMm, oy + hMm - coveH)
-    addLine('A-CEIL-COVE', ox + 120, oy + hMm - coveH - 40, ox + wMm - 120, oy + hMm - coveH - 40, true)
+    if (coveH) addLine('A-CEIL', ox, oy + hMm - coveH, ox + wMm, oy + hMm - coveH)
 
     // 门窗真实立面绘制
     for (const o of p.openings) {
@@ -1023,44 +979,14 @@ function buildElevationSheet(project, floorRooms, options = {}) {
       }
     }
 
-    // 特色背景墙与固定柜体立面造型
-    if (p.isFeature && !p.openings.length) {
-      const kind = p.room.kind
-      if (kind === 'open_hall' || kind === 'lounge') {
-        const fluteW = Math.min(wMm - 400, 3200)
-        const fx0 = ox + (wMm - fluteW) / 2
-        for (let gx = fx0; gx <= fx0 + fluteW; gx += 160) {
-          addLine('A-FURN', gx, oy + baseH, gx, oy + hMm - coveH)
-        }
-        addRect('A-ELEV', ox + wMm / 2 - 1200, oy + 220, 2400, 260) // 悬浮电视柜
-        addRect('A-ELEV', ox + wMm / 2 - 780, oy + 960, 1560, 880)  // 电视屏
-        texts.push({ layer: 'A-ANNO-TEXT', x: ox + wMm / 2, y: oy + 1400, h: 120, text: '胡桃木格栅+奢石电视背景墙', align: 'center' })
-      } else if (kind === 'sleep') {
-        const hw = Math.min(wMm - 400, 2400)
-        addRect('A-FURN', ox + (wMm - hw) / 2, oy, hw, 1080)
-        for (const s of [-1, 1]) {
-          addRect('A-FURN', ox + wMm / 2 + s * (hw / 2 + 320) - 250, oy + 180, 500, 340)
-          addLine('E-LIGHT', ox + wMm / 2 + s * (hw / 2 + 320), oy + hMm - coveH, ox + wMm / 2 + s * (hw / 2 + 320), oy + 1240)
-          circles.push({ layer: 'E-LIGHT', cx: ox + wMm / 2 + s * (hw / 2 + 320), cy: oy + 1160, r: 85 })
-        }
-        texts.push({ layer: 'A-ANNO-TEXT', x: ox + wMm / 2, y: oy + 580, h: 120, text: '意式软包床头 + 吊灯 H=1160', align: 'center' })
-      } else if (kind === 'bath') {
-        addRect('A-FURN', ox + wMm / 2 - 600, oy + 520, 1200, 320)
-        circles.push({ layer: 'A-FURN', cx: ox + wMm / 2, cy: oy + 1420, r: 360 })
-        texts.push({ layer: 'A-ANNO-TEXT', x: ox + wMm / 2, y: oy + 1420, h: 110, text: '防雾圆镜 H=1420', align: 'center' })
-      } else if (kind === 'kitchen' || kind === 'work') {
-        addRect('A-FURN', ox + 200, oy + baseH, Math.min(2600, wMm - 400), 860)
-        addRect('A-FURN', ox + 200, oy + 1450, Math.min(2600, wMm - 400), hMm - coveH - 1450)
-      }
-    }
-
-    // 真实独立家具投影（将贴近该墙 1.25m 内的 project.items 按实测坐标与宽高投影到立面）
+    // 真实独立家具投影（将贴近该墙 1.25m 内的 project.items 按模型坐标、宽高和离地高度投影到立面）
     const roomItems = furnishings(project, p.room)
     if (roomItems.length) {
       const rb = roomBounds(p.room)
       const [ux, uz] = p.wall.dir
       const [nx, nz] = p.wall.inward
       for (const it of roomItems) {
+        if (isFlat(it) || /风口|排风/.test(it.name)) continue
         const wx = rb.x + it.position[0], wz = rb.z + it.position[2]
         const dx = wx - p.wall.a[0], dz = wz - p.wall.a[1]
         const distIn = dx * nx + dz * nz
@@ -1071,24 +997,44 @@ function buildElevationSheet(project, floorRooms, options = {}) {
         const ry = it.rotation?.[1] || 0
         const fw = Math.abs(Math.cos(ry) * ux - Math.sin(ry) * uz) * (sw * sx) + Math.abs(Math.sin(ry) * ux + Math.cos(ry) * uz) * (sd * sz)
         const fWMm = Math.min(wMm - 100, mm(fw) * scaleX)
-        const fHMm = Math.min(hMm - coveH - 40, mm(sh * sy))
+        const lift = mm(it.position[1])
+        const fHMm = Math.min(hMm - lift, mm(sh * sy))
         const fX = Math.max(ox + 20, Math.min(ox + wMm - fWMm - 20, ox + mm(along) * scaleX - fWMm / 2))
-        addRect('A-FURN', fX, oy, fWMm, fHMm)
+        if (fHMm < 1) continue
+        addRect('A-FURN', fX, oy + lift, fWMm, fHMm)
         const lbl = it.name.length > 8 ? it.name.slice(0, 7) + '…' : it.name
-        texts.push({ layer: 'A-FURN', x: fX + fWMm / 2, y: oy + fHMm * 0.5, h: Math.min(115, Math.max(80, fHMm * 0.16)), text: `${lbl} H=${Math.round(sh * sy * 1000)}`, align: 'center' })
+        labels.push({ layer: 'A-FURN', x: fX + fWMm / 2, y: oy + lift + fHMm * 0.5, h: 85, text: `${lbl} ${Math.round(sh * sy * 1000)}`, align: 'center' })
       }
     }
 
-    // 墙面水电安装高度点位标记（插座 H=450、开关 H=1300）
-    circles.push({ layer: 'E-POWER', cx: ox + Math.min(520, wMm * 0.25), cy: oy + 450, r: 65 })
-    texts.push({ layer: 'E-POWER', x: ox + Math.min(520, wMm * 0.25) + 95, y: oy + 450, h: 105, text: '插座 H=450', align: 'left' })
-    circles.push({ layer: 'E-LIGHT', cx: ox + Math.min(wMm - 320, Math.max(700, wMm * 0.8)), cy: oy + 1300, r: 65 })
-    texts.push({ layer: 'E-LIGHT', x: ox + Math.min(wMm - 320, Math.max(700, wMm * 0.8)) - 95, y: oy + 1300, h: 105, text: '开关 H=1300', align: 'center' })
+    // 水电点位：取自线路末端，挂在最近的一面墙上
+    const marks = []
+    for (const t of terminals) {
+      if (t.room !== p.room.id || t.riser || t.height < 0) continue
+      const u = (t.x - p.wall.a[0]) * p.wall.dir[0] + (t.z - p.wall.a[1]) * p.wall.dir[1], off = wallDistance(p.wall, t.x, t.z)
+      if (off < -.02 || off > .42 || u < -.02 || u > p.wall.length + .02) continue
+      const nearest = Math.min(...solidWalls(data).filter(w => { const k = (t.x - w.a[0]) * w.dir[0] + (t.z - w.a[1]) * w.dir[1]; return k > -.02 && k < w.length + .02 }).map(w => Math.abs(wallDistance(w, t.x, t.z))))
+      if (!p.partition && off > nearest + .02) continue
+      shown.add(t.id)
+      const layer = MEP_META[t.kind].layer, x = ox + mm(u), y = oy + mm(t.height)
+      circles.push({ layer, cx: x, cy: y, r: 42, fill: t.kind === 'water' })
+      marks.push({ x, y, r: 45, h: 100, layer, text: `${t.id} H${Math.round(t.height * 1000)}` })
+    }
+    const kept = texts.slice(firstText).map(textBox)
+    labelPoints(marks, kept, { texts, addLine }, [ox - 250, ox + wMm + 200])
+    // 家具名避开点位与门窗标注，挪不开就不写
+    for (const t of labels) {
+      const y = t.y, free = [0, 130, -130, 260, -260].find(d => !kept.some(k => boxesHit(k, textBox({ ...t, y: y + d }))))
+      if (free === undefined) continue
+      t.y = y + free
+      texts.push(t)
+      kept.push(textBox(t))
+    }
 
     // 左侧竖向毫米高度标尺 + 底部宽度标尺 + 立面图名
     const dxL = ox - 420
     addLine('A-DIMS', dxL, oy, dxL, oy + hMm)
-    for (const yTick of [0, 450, 1300, hMm - coveH, hMm]) {
+    for (const yTick of [0, hMm - coveH, hMm]) {
       addLine('A-DIMS', dxL - 90, oy + yTick, dxL + 90, oy + yTick)
     }
     texts.push({ layer: 'A-DIMS', dim:[ox,oy,ox,oy+hMm,dxL-ox,0], x: dxL - 120, y: oy + hMm / 2, h: 135, text: `净高 ${Math.round(hMm)}`, rot: 90, align: 'center' })
@@ -1096,7 +1042,7 @@ function buildElevationSheet(project, floorRooms, options = {}) {
     addLine('A-DIMS', ox, oy - 320, ox + wMm, oy - 320)
     addLine('A-DIMS', ox, oy - 420, ox, oy - 220)
     addLine('A-DIMS', ox + wMm, oy - 420, ox + wMm, oy - 220)
-    texts.push({ layer: 'A-DIMS', x: ox + wMm / 2, y: oy - 470, h: 145, text: `立面 ${code}-${code} · ${p.room.name}（${dirLabel(p.wall)} · 宽 ${Math.round(mm(p.wall.length))}mm）`, align: 'center' })
+    texts.push({ layer: 'A-DIMS', x: ox + wMm / 2, y: oy - 470, h: 145, text: `立面 ${code}-${code} · ${p.partition ? '隔墙 ' : ''}${dirLabel(p.wall)}（宽 ${Math.round(mm(p.wall.length))}mm）`, align: 'center' })
   })
 
   const padL = 1200, padR = 1200, padB = 2200, padT = 1600
@@ -1107,13 +1053,20 @@ function buildElevationSheet(project, floorRooms, options = {}) {
   addRect('A-TITLE', frameX + 180, frameY + 180, frameW - 360, frameH - 360)
 
   const lv = roomLevel(floorRooms[0])
-  const titleSheet = `${formatLevel(lv)} ${focusRoom?.name || ""} · ${SHEET_LABELS.elevation}`
+  const levelText = formatLevel(lv)
+  const titleSheet = `${room.name.startsWith(levelText) ? '' : levelText + ' '}${room.name} · ${SHEET_LABELS.elevation}`
   const tbW = Math.min(frameW - 500, 7200), tbH = 1100
   const tbX = frameX + frameW - 180 - tbW, tbY = frameY + 180
   addRect('A-TITLE', tbX, tbY, tbW, tbH)
   addLine('A-TITLE', tbX, tbY + 550, tbX + tbW, tbY + 550)
-  texts.push({ layer: 'A-TITLE', x: tbX + 180, y: tbY + 820, h: 200, text: `项目：${project.title || 'Villa Canvas'}`, align: 'left' })
-  texts.push({ layer: 'A-TITLE', x: tbX + 180, y: tbY + 270, h: 190, text: `图名：${titleSheet}（比例 1:${options.paperScale || 50} · 单位 mm）`, align: 'left' })
+  texts.push({ layer: 'A-TITLE', x: tbX + 180, y: tbY + 820, h: fitText(`项目：${project.title || 'Villa Canvas'}`, 200, tbW - 400), text: `项目：${project.title || 'Villa Canvas'}`, align: 'left' })
+  const caption = `图名：${titleSheet}（比例 1:${options.paperScale || 50} · 单位 mm）`
+  texts.push({ layer: 'A-TITLE', x: tbX + 180, y: tbY + 270, h: fitText(caption, 190, tbW - 400), text: caption, align: 'left' })
+  const inRoom = terminals.filter(t => t.room === room.id), rest = inRoom.filter(t => !shown.has(t.id)).length
+  const pointNote = !inRoom.length ? '本房间没有水电点位数据，未标插座和开关' : rest ? `另有 ${rest} 个点位不在墙面（吊顶、岛台、立管等），见 05 图` : ''
+  const doubt = [...new Set(inRoom.filter(t => t.unmatched).map(t => t.id))]
+  if (doubt.length) texts.push({ layer: 'A-ANNO-TEXT', x: frameX + 300, y: tbY + tbH + 420, h: 130, text: `说明列的用途多于图上点位，请核对：${doubt.join('、')}`, align: 'left' })
+  if (pointNote) texts.push({ layer: 'A-ANNO-TEXT', x: frameX + 300, y: tbY + tbH + 220, h: 130, text: pointNote, align: 'left' })
 
   return {
     title: titleSheet,
@@ -1200,6 +1153,9 @@ function collectSheets(project, options = {}) {
   const allRooms = project?.rooms || []
   if (!allRooms.length) return []
   const routes = getEffectiveRoutes(project)
+  // 天花、开关和立面共用的模型数据与点位，用到时才算
+  let source
+  options = { ...options, get source() { return source ||= { model: visualModel(project), terminals: routeTerminals(project) } } }
   const levels = options.level == null
     ? [...new Set(allRooms.map(roomLevel))].sort((a, b) => a - b)
     : [Number(options.level)]
@@ -1214,7 +1170,7 @@ function collectSheets(project, options = {}) {
     const rowSheets = kinds.flatMap(k => {
       if (k !== 'elevation') return [buildSheetPrimitives(project, lvRooms, routes, k, options)]
       const selected = lvRooms.filter(r => sheetMode === 'all' || !options.elevationRoomId || options.elevationRoomId === r.id)
-      return selected.map(r => buildElevationSheet(project, [r], { ...options, elevationRoomId:r.id }))
+      return selected.map(r => buildElevationSheet(project, [r], options))
     })
     if (!rowSheets.length) continue
     rows.push(rowSheets)
@@ -1243,7 +1199,7 @@ function collectSheets(project, options = {}) {
   }
   for (const page of placed) {
     page.texts.push({ layer: 'A-TITLE', x: page.bounds.x + 300, y: page.bounds.y + page.bounds.h - 220, h: 130,
-      text: '设计草案 · 现场复核后使用' + (['ceiling','switch'].includes(page.sheetKind) ? ' · 自动布点建议' : '') + (routes.some(r => r.status !== 'verified') ? ' · 含未复核线路' : ''), align: 'left' })
+      text: '设计草案 · 现场复核后使用' + (page.note || '') + (routes.some(r => r.status !== 'verified') ? ' · 含未复核线路' : ''), align: 'left' })
   }
   return placed
 }

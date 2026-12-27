@@ -32,6 +32,7 @@ import { largestInscribedRect, openingSill, pointInPolygon, roomBounds, roomCent
 import { FINISH_SURFACES } from './rules.js'
 import { aimSun, createDaylight, createRoomLabel, createRouteLayer, framing, pinLabel, releaseScene } from './stage.js'
 import { createSurfaces } from './surfaces.js'
+import { routeOnLevel, routeTerminals } from './mep.js'
 import { createEased, createGestures, createViewCameras } from './view.js'
 
 const { clamp, lerp, smoothstep } = THREE.MathUtils
@@ -1547,20 +1548,12 @@ export function createScene(host, project, {
     const showAllRoutes = routeSel === '__all__' || Boolean(kindFilter)
     const singleRoute = (!showAllRoutes && routeSel) ? project.routes.find(r => r.id === routeSel) : null
     const filterRoomObj = state.mepRoom ? lookup.get(state.mepRoom) : null
-    const activeFloorRooms = state.level != null ? rooms.filter(rm => rm.level === state.level) : null
-    const lvElevMin = activeFloorRooms?.length ? Math.min(...activeFloorRooms.map(rm => rm.elev)) - 0.2 : -Infinity
-    const lvElevMax = activeFloorRooms?.length ? Math.max(...activeFloorRooms.map(rm => rm.elev + rm.data.height)) + 0.2 : Infinity
-
     const routeVisible = r => {
       if (!mepActive) return false
       if (singleRoute) return r.id === singleRoute.id
       if (kindFilter && r.kind !== kindFilter) return false
       const pts = r.points || []
-      if (activeFloorRooms?.length) {
-        const inLv = pts.some(p => p[1] >= lvElevMin && p[1] <= lvElevMax) ||
-          (Math.min(...pts.map(p => p[1])) <= lvElevMin && Math.max(...pts.map(p => p[1])) >= lvElevMax)
-        if (!inLv) return false
-      }
+      if (state.level != null && !routeOnLevel(project, r, state.level)) return false
       if (filterRoomObj) {
         if (r.room === filterRoomObj.data.id) return true
         const b = filterRoomObj.bounds
@@ -1575,10 +1568,11 @@ export function createScene(host, project, {
       return true
     }
 
+    let ends = null
     for (const r of project.routes) {
       const vis = routeVisible(r)
       if (vis && !routes.has(r.id)) {
-        const layer = createRouteLayer(r, extent * 0.0026)
+        const layer = createRouteLayer(r, extent * 0.0026, new Set((ends ||= routeTerminals(project)).filter(t => t.route === r.id).map(t => t.index)))
         routes.set(r.id, layer)
         scene.add(layer)
       }

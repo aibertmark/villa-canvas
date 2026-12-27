@@ -27,7 +27,7 @@ const PUBLISHED = {
   'src/render': `asset-qa.js background.js cloud-walk.js colab-cli.js colab-drive.js config.js drive.js enhance.js flow.js local-metal.js
     manager.js modal.js photo-cloud-jobs.js photo-cloud.js photo-jobs.js photo-setup.js runpod.js walk-jobs.js`,
   'src/share': 'compact.js encode.js index.html jobs.js pack.js page.css page.js preview.js publish.js review-page.js review.js worker.js wrangler.toml',
-  tests: `ai-plan.test.mjs cad.test.mjs calibrate.test.mjs ceiling.test.mjs clients.test.mjs design.test.mjs detail.test.mjs
+  tests: `ai-plan.test.mjs cad-points.test.mjs cad.test.mjs calibrate.test.mjs ceiling.test.mjs clients.test.mjs design.test.mjs detail.test.mjs
     drive-auth.test.mjs drive.test.mjs dxf.test.mjs cad-read.test.mjs cad-drawings.mjs enhance.test.mjs entry.test.mjs facade-light.test.mjs
     facade.test.mjs field-fill.test.mjs hd-flow.test.mjs interaction.test.mjs mcp.test.mjs mep.test.mjs
     model-library.test.mjs models.test.mjs narration.test.mjs photo-cloud-jobs.test.mjs photo-cloud.test.mjs photo-codec.test.mjs photo-jobs.test.mjs photo-setup.test.mjs photo-walk.test.mjs plan-tools.test.mjs reflection-depth.test.mjs

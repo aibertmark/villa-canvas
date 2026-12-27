@@ -94,13 +94,18 @@ function trimArms(contour, width, thickness, slot, skip) {
   return { points, index, arms }
 }
 
+/** 边吊实际做出来的宽度与下挂（米）。窄房间按短边收窄，所以宽度可能小于填写值。 */
+export function ceilingSize(room, thickness = .09) {
+  const b = roomBounds(room), short = Math.min(b.width, b.depth) / 2 - thickness
+  return { width: Math.min(room.ceiling?.width ?? ceilingDefaults.width, short * .42), drop: room.ceiling?.drop ?? ceilingDefaults.drop, short }
+}
+
 /** 返回全局坐标三角面 [{ material, positions, alphas? }]。wash 为实时预览用的光晕渐变。 */
 export function ceilingParts(room, thickness = .09) {
   const c = room.ceiling
   if (c?.type !== 'floating') return []
-  const b = roomBounds(room), short = Math.min(b.width, b.depth) / 2 - thickness
-  const width = Math.min(c.width ?? ceilingDefaults.width, short * .42), h = roomElevation(room) + room.height
-  const bottom = h - (c.drop ?? ceilingDefaults.drop), top = bottom + .06
+  const { width, drop, short } = ceilingSize(room, thickness), h = roomElevation(room) + room.height
+  const bottom = h - drop, top = bottom + .06
   const holes = room._ceilingHoles || []
   const blocked = points => holes.some(q => points.some(([x, z]) => x > q.x - .04 && x < q.x + q.width + .04 && z > q.z - .04 && z < q.z + q.depth + .04))
   const out = {}

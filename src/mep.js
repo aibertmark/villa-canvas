@@ -712,3 +712,129 @@ export function buildBreakerSchedule(project) {
     recommendedMain
   }
 }
+
+/**
+ * 线路是否属于某一层。庭院、错层会让相邻两层的高度范围重叠，所以以所属房间的楼层为准，
+ * 只有伸出本层高度范围的立管和引线，才同时算到它经过的楼层。
+ */
+export function routeOnLevel(project, route, level) {
+  const band = lv => {
+    const rooms = project.rooms.filter(r => roomLevel(r) === lv)
+    return [Math.min(...rooms.map(roomElevation)), Math.max(...rooms.map(r => roomElevation(r) + r.height))]
+  }
+  const owner = project.rooms.find(r => r.id === route.room), heights = route.points.map(p => p[1])
+  const low = Math.min(...heights), high = Math.max(...heights)
+  if (owner) {
+    if (roomLevel(owner) === level) return true
+    const [bottom, top] = band(roomLevel(owner))
+    if (low >= bottom - .001 && high <= top + .001) return false
+  }
+  const [bottom, top] = band(level)
+  return low <= top + .2 && high >= bottom - .2
+}
+
+/** 说明首句按路径顺序用顿号列出各点用途时，拆成名称；写成句子的说明不拆。 */
+function terminalNames(detail) {
+  const first = String(detail || '').replace(/^\s*\[[^\]]*\]\s*/, '').split('。')[0].trim()
+  const names = first.split('、').map(v => v.trim())
+  return names.every(v => v && v.length <= 24 && !/[：:，,；;]/.test(v)) ? names : []
+}
+
+/** 照明回路上的点是开关、灯还是驱动。没有名称时只按高度与离墙距离判断，判断不了就算普通点位。 */
+function lightRole(name, height, room, x, z) {
+  if (name) {
+    if (/驱动|灯带|电源/.test(name)) return 'driver'
+    if (/开关|[单双多分总]控|调光|模式|面板/.test(name)) return 'switch'
+    if (/灯/.test(name)) return 'lamp'
+  }
+  if (height > room.height - .35) return 'lamp'
+  const wall = Math.min(...roomWalls(room).map(w => Math.abs((x - w.a[0]) * w.inward[0] + (z - w.a[1]) * w.inward[1])))
+  return height >= .9 && height <= 1.5 && wall < .3 ? 'switch' : 'point'
+}
+
+/**
+ * 从线路路径取出末端点位，供施工图标注。只读已有线路，不推测新点位。
+ * 末端是竖向走到头再折返的点，以及路径终点。返回 { id, route, index, kind, role, use, room, level, x, y, z, height, riser, unmatched }，
+ * index 是 points 的下标，height 为离本房间地面的米数，unmatched 表示说明里列的用途多于找到的点位。
+ */
+export function routeTerminals(project) {
+  const rooms = project?.rooms || [], routes = project?.routes || []
+  const codes = new Map(buildBreakerSchedule(project).rows.map(r => [r.id, r.code]))
+  const spot = p => p.map(v => v.toFixed(2)).join()
+  const starts = new Map()
+  for (const r of routes) starts.set(spot(r.points[0]), (starts.get(spot(r.points[0])) || 0) + 1)
+  const flat = (a, b) => Math.hypot(a[0] - b[0], a[2] - b[2])
+  const upright = routes.filter(r => r.points.every(p => flat(p, r.points[0]) < .005))
+  return routes.flatMap(route => {
+    const owner = rooms.find(r => r.id === route.room)
+    if (!owner) return []
+    const pts = route.points.filter((p, i) => !i || Math.hypot(...p.map((v, k) => v - route.points[i - 1][k])) > .002)
+    const last = pts.length - 1, plumb = pts.every(p => flat(p, pts[0]) < .005)
+    const ends = [], spurs = [], stops = []
+    for (let i = 1; i < last; i++) {
+      const [a, p, b] = [pts[i - 1], pts[i], pts[i + 1]], down = p[1] - a[1]
+      if (flat(a, p) < .005) { if (flat(p, b) < .005 && (b[1] - p[1]) * down < 0) ends.push(i); continue }
+      const along = ((p[0] - a[0]) * (b[0] - p[0]) + (p[2] - a[2]) * (b[2] - p[2])) / (flat(a, p) * flat(p, b) || 1)
+      if (along < -.99 && Math.min(flat(a, p), flat(p, b)) > .3) spurs.push(i)
+      if (along > .999 && Math.abs(b[1] - a[1]) < .005) stops.push(i)
+    }
+    // 只有一段竖管或引线时，点位在起点：配电箱、排水口。从地面往上引的，在第一个停点。
+    const from = pts[0][1] - roomElevation(owner)
+    let found = plumb ? [from < .1 && pts[last][1] > pts[0][1] ? 1 : 0] : [...ends, last]
+    const names = terminalNames(route.detail), alone = starts.get(spot(pts[0])) === 1
+    // 起点落在配电箱或立管上，只是接线处，不是点位。
+    const fed = upright.some(r => r !== route && flat(r.points[0], pts[0]) < .03 && pts[0][1] >= Math.min(...r.points.map(p => p[1])) - .03 && pts[0][1] <= Math.max(...r.points.map(p => p[1])) + .03)
+    // 照明线路从开关画起时，起点也是点位。
+    if (!plumb && route.kind === 'light' && alone && !fed && names.length !== found.length && from >= .9 && from <= 1.45) found.unshift(0)
+    // 名称比点位多，说明路径上还有水平支线尽头、直线中途停点或起点处的点位。补上后数目对得上才采用。
+    if (names.length > found.length) {
+      for (const extra of [spurs, stops, fed || found.includes(0) ? [] : [0]]) {
+        if (extra.length && found.length + extra.length === names.length) { found = [...found, ...extra].sort((a, b) => a - b); break }
+      }
+    }
+    const list = found.map(i => pts[i]).filter((p, i, all) => all.findIndex(q => spot(q) === spot(p)) === i)
+    const code = String(route.name || '').match(/^[A-Z0-9]+(?:-[A-Z]+\d+)(?=\s|$)/)?.[0] || codes.get(route.id)
+    return list.map((p, i) => {
+      const [x, y, z] = p
+      const inside = rooms.filter(r => y > roomElevation(r) - .3 && y < roomElevation(r) + r.height + .05 && pointInPolygon(x, z, roomContour(r), .05))
+      const room = inside.find(r => r === owner) || inside.find(r => roomLevel(r) === roomLevel(owner)) || inside[0] || owner
+      const named = names.length === list.length ? names[i] : '', height = round3(y - roomElevation(room))
+      const span = Math.max(...pts.map(q => q[1])) - Math.min(...pts.map(q => q[1]))
+      const role = route.kind === 'light' ? lightRole(named, height, room, x, z) : 'point'
+      return {
+        id: list.length > 1 ? `${code}-${i + 1}` : code, route: route.id, index: route.points.indexOf(p), kind: route.kind, room: room.id, level: roomLevel(room), x, y, z, height, role, unmatched: names.length > list.length,
+        use: named || route.name + (role === 'switch' ? '（开关）' : ''), riser: plumb && span > 1.8 && !/箱/.test(named + route.name)
+      }
+    })
+  })
+}
+
+/**
+ * 某一层平面上要画的水电图元，平面图与施工图共用。每条线路返回
+ * lines [{ from, to, ceiling }]、risers 立管 [[x, z]]、terminals 末端点位、corners 其余竖向转折处的 points 下标。
+ */
+export function routeSymbols(project, level) {
+  const rooms = project.rooms.filter(r => roomLevel(r) === level)
+  if (!rooms.length) return []
+  const low = Math.min(...rooms.map(roomElevation)) - .2, high = Math.max(...rooms.map(r => roomElevation(r) + r.height)) + .2
+  const terminals = routeTerminals(project)
+  return (project.routes || []).filter(r => routeOnLevel(project, r, level)).map(route => {
+    const own = terminals.filter(t => t.route === route.id), at = new Map(own.map(t => [t.index, t]))
+    const owner = project.rooms.find(r => r.id === route.room), floor = owner ? roomElevation(owner) : low
+    const out = { route, lines: [], risers: [], corners: [], terminals: own.filter(t => t.level === level && !t.riser) }
+    const taken = (list, x, z) => list.some(q => Math.hypot(q[0] - x, q[1] - z) < .03)
+    route.points.slice(1).forEach((b, i) => {
+      const a = route.points[i], bottom = Math.min(a[1], b[1]), top = Math.max(a[1], b[1])
+      if (top < low || bottom > high) return
+      if (Math.hypot(b[0] - a[0], b[2] - a[2]) > .02) return out.lines.push({ from: a, to: b, ceiling: bottom > floor + 1.8 })
+      if (top - bottom <= .15) return
+      // 直落到开关、插座的长引线不是立管。
+      const drop = [i, i + 1].some(k => at.has(k) && !at.get(k).riser)
+      if (top - bottom > 1.8 && !drop) { if (!taken(out.risers, a[0], a[2])) out.risers.push([a[0], a[2]]) }
+      else if (!taken([...own.map(t => [t.x, t.z]), ...out.corners.map(k => [route.points[k][0], route.points[k][2]])], b[0], b[2])) out.corners.push(i + 1)
+    })
+    // 分成几段画的立管，至少标一次。
+    for (const t of own) if (t.riser && !taken(out.risers, t.x, t.z)) out.risers.push([t.x, t.z])
+    return out
+  }).filter(q => q.lines.length || q.risers.length || q.terminals.length || q.corners.length)
+}

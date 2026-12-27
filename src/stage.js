@@ -44,7 +44,7 @@ export function createDaylight({ center, extent, minY }) {
   return { sky, sun, lamp, tones, objects: [ground, sky, sun, sun.target, lamp] }
 }
 
-const ROUTE_COLORS = { water: '#2684b5', power: '#c15f35', light: '#aa7513', network: '#7255a8' }
+const ROUTE_COLORS = { water: '#2684b5', power: '#c15f35', light: '#aa7513', network: '#26865a' }
 
 /** 日照模拟时让日光来自给定方向，传空值恢复默认的斜射光。阴影贴图随之换成高精度。 */
 export function aimSun(sun, { center, extent }, direction) {
@@ -59,8 +59,8 @@ export function aimSun(sun, { center, extent }, direction) {
   return sun.position.set(direction.x, Math.max(0.01, direction.y), direction.z).normalize().multiplyScalar(1.5 * extent).add(center)
 }
 
-/** 一条线路：白色描边在下、彩色在上，都不参与深度测试，被家具挡住时仍能看清走向。 */
-export function createRouteLayer({ kind, points }, radius) {
+/** 一条线路：白色描边在下、彩色在上，都不参与深度测试，被家具挡住时仍能看清走向。stops 为末端点位的下标，画成大圆点。 */
+export function createRouteLayer({ kind, points }, radius, stops = new Set()) {
   const layer = new THREE.Group()
   const path = points.map(p => new THREE.Vector3().fromArray(p))
   const joint = new THREE.SphereGeometry(1, 18, 12)
@@ -76,7 +76,7 @@ export function createRouteLayer({ kind, points }, radius) {
     const pipes = new THREE.InstancedMesh(pipe, material, path.length - 1)
     const slot = new THREE.Object3D()
     path.forEach((point, i) => {
-      const isEnd = !i || i === path.length - 1
+      const isEnd = !i || i === path.length - 1 || stops.has(i)
       slot.position.copy(point)
       slot.rotation.set(0, 0, 0)
       slot.scale.setScalar(isEnd ? thickness + 2 * radius : thickness)
