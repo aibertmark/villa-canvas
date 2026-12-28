@@ -4,10 +4,13 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import { photoSun } from './sunlight.js'
 import { packedStore } from './photo-packed.js'
+import { roomBounds, roomElevation } from './geometry.js'
 
 // Relative to this file, so a client package works under any address.
-const root = new URL('../photo/', import.meta.url).href, PARTS = 40, BODIES = 8, LAMPS = 4, CUTS = 12, SHADOW = 4096, STILL = 48
+const root = new URL('../photo/', import.meta.url).href, PARTS = 40, BODIES = 8, LAMPS = 4, SWITCHED = 8, CUTS = 12, SHADOW = 4096, STILL = 48
 const RAD = Math.PI / 180
+// Radiance the bake gives lamp globes and light strips.
+const GLOBE = 16, STRIP = 45
 
 /** Unit vector towards the sun in project axes, from [azimuth, altitude] in degrees. Azimuth 0 is up on the plan. */
 export const sunVector = ([azimuth, altitude]) => {
@@ -117,12 +120,24 @@ const common = count => `
     ${Array.from({ length: count }, (_, i) => `w=${i === count - 1 ? 'left' : `left*owns(${i})`};day+=w*uDay[${i}];lamp+=w*uLit[${i}];left-=w;`).join('\n    ')}
   }`
 
+/**
+ * A lamp as a glowing capsule, from the outline of its lit part: ends `a` and `b`, radius, and `power`,
+ * the light it gives a surface one metre away that faces it. A strip shines downwards only.
+ */
+export function capsule(box) {
+  const size = box.getSize(new T.Vector3()).toArray(), mid = box.getCenter(new T.Vector3()), long = size.indexOf(Math.max(...size))
+  const [thin, wide] = size.filter((_, i) => i !== long).sort((a, b) => a - b), length = size[long], strip = length > wide * 3
+  const radius = strip ? wide / 2 : length / 2, a = mid.clone(), b = mid.clone()
+  if (strip) { a.setComponent(long, mid.getComponent(long) - length / 2 + radius); b.setComponent(long, mid.getComponent(long) + length / 2 - radius) }
+  return { a, b, radius: Math.max(radius, thin / 2), half: strip ? length / 2 : 0, power: strip ? STRIP * wide * length / Math.PI : GLOBE * radius * radius }
+}
+
 // Doors, drawers and window sashes are moved as baked. A part owns every connected piece of the
 // closed model that lies wholly inside its own box, so frames and walls stay where they are.
 export function movingParts(uniforms) {
   const slots = new Map(), islands = new WeakMap(), users = new Map(), v = new T.Vector3(), box = new T.Box3()
   const at = new T.Matrix4(), inverse = new T.Matrix4()
-  let used = 0
+  let live
 
   function piecesOf(mesh) {
     let found = islands.get(mesh)
@@ -158,9 +173,9 @@ export function movingParts(uniforms) {
   }
 
   function claim(object, rest, info, scene) {
-    const area = closedBox(object, rest, info.grow), slot = { i: used < PARTS - 1 ? used + 1 : 0, count: 0 }
+    const i = free(), area = i && closedBox(object, rest, info.grow), slot = { i, count: 0, marks: [] }
+    if (!i) return slot // all numbers are in use: try again once something has shut
     slots.set(object, slot)
-    if (!slot.i) return slot
     if (area.isEmpty()) return slot
     const meshes = []
     scene.traverse(o => { if (o.isMesh && o.userData.baked) meshes.push(o) })
@@ -178,12 +193,29 @@ export function movingParts(uniforms) {
       let part = mesh.geometry.getAttribute('part')
       if (!part) mesh.geometry.setAttribute('part', part = new T.BufferAttribute(new Float32Array(of.length), 1))
       for (let i = 0; i < of.length; i++) if (mine[of[i]]) { part.array[i] = slot.i; slot.count++ }
+      slot.marks.push([part, mine, of])
       part.needsUpdate = true
       mesh.frustumCulled = false
     }
-    if (slot.count) used++
-    else slot.i = 0
+    if (!slot.count) slot.i = 0
     return slot
+  }
+
+  // A number no part holds. When all are taken, one that is shut again gives its number up.
+  function free() {
+    const held = new Map([...slots].filter(([, s]) => s.i).map(([object, s]) => [s.i, object]))
+    for (let i = 1; i < PARTS; i++) if (!held.has(i)) return i
+    for (const [i, object] of held) {
+      const slot = slots.get(object)
+      if (!slot.shut && live.has(object)) continue
+      for (const [part, mine, of] of slot.marks) {
+        for (let k = 0; k < of.length; k++) if (mine[of[k]] && part.array[k] === i) part.array[k] = 0
+        part.needsUpdate = true
+      }
+      slots.delete(object)
+      return i
+    }
+    return 0
   }
 
   // Splitting a large mesh into pieces takes a while. Do it one mesh per picture while nothing moves,
@@ -214,14 +246,15 @@ export function movingParts(uniforms) {
     update(movers, scene, camera) {
       const bodies = []
       let moving = false
-      for (const [object, info] of movers || []) {
+      live = movers || new Map()
+      for (const [object, info] of live) {
         const parent = object.parent
         if (!parent) continue
         let slot = slots.get(object)
         object.updateMatrix()
         const e = object.matrix.elements, r = info.rest.elements
         if (e.every((x, i) => Math.abs(x - r[i]) < 1e-5)) {
-          if (slot?.i) uniforms.uMove.value[slot.i].identity()
+          if (slot?.i) { slot.shut = true; uniforms.uMove.value[slot.i].identity() }
           continue
         }
         moving = true
@@ -229,6 +262,7 @@ export function movingParts(uniforms) {
         at.multiplyMatrices(parent.matrixWorld, info.rest)
         slot ||= claim(object, at.clone(), info, scene)
         if (!slot.i) continue
+        slot.shut = false
         at.multiplyMatrices(parent.matrixWorld, info.rest).invert()
         uniforms.uMove.value[slot.i].multiplyMatrices(object.matrixWorld, at)
         if (info.inside && !bodies.some(b => b[0] === info.inside)) bodies.push([info.inside, info])
@@ -325,7 +359,9 @@ function photoArea({ renderer, info, lut }) {
     uSky: { value: new T.Vector3(1, 1, 1) }, uOutside: { value: new T.Vector3(1, 1, 1) },
     uSunAt: { value: new T.Vector3() }, uSunLight: { value: new T.Vector3() }, uSunMap: { value: null }, uSunView: { value: new T.Matrix4() },
     uSkyK: { value: new T.Vector3(1, 1, 1) }, uSunRGB: { value: new T.Vector3() }, uSunW: { value: new Array(info.suns?.length || 0).fill(0) },
-    uLamps: { value: 0 }, uLampAt: { value: Array.from({ length: LAMPS }, () => new T.Vector4()) }, uLampColor: { value: Array.from({ length: LAMPS }, () => new T.Vector3()) }
+    uLamps: { value: 0 }, uLampAt: { value: Array.from({ length: LAMPS }, () => new T.Vector4()) }, uLampColor: { value: Array.from({ length: LAMPS }, () => new T.Vector3()) },
+    uOwnN: { value: 0 }, uOwnA: { value: Array.from({ length: SWITCHED }, () => new T.Vector4()) }, uOwnB: { value: Array.from({ length: SWITCHED }, () => new T.Vector4()) },
+    uOwnK: { value: Array.from({ length: SWITCHED }, () => new T.Vector2()) }, uOwn0: { value: Array.from({ length: SWITCHED }, () => new T.Vector3()) }, uOwn1: { value: Array.from({ length: SWITCHED }, () => new T.Vector3()) }
   }
   const parts = movingParts(uniforms), hung = new Map()
   const mirrors = Object.values(info.rooms).map(r => r.mirror).filter(Boolean)
@@ -376,7 +412,26 @@ function photoArea({ renderer, info, lut }) {
         .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n' + (group === 'A' && !seeThrough ? 'if(uCutN>0&&!gl_FrontFacing) gl_FragColor=vec4(vec3(.62,.58,.52)*mix(.3,1.,min(1.,uOutside.x))/uGain,1.);' : ''))
         .replace('#include <envmap_physical_pars_fragment>', '#include <envmap_physical_pars_fragment>\n' + common(probes.length) +
           (vertex ? 'varying vec3 vLight,vOwn;' : live ? '' : 'varying vec2 vLm;uniform sampler2D uLight,uOwn;' + (bounce ? 'uniform sampler2D uBounce;uniform vec3 uSkyK;' : '')) + 'uniform vec3 uOutside,uHoleWay;uniform vec4 uHole;' + `uniform int uCutN;uniform vec4 uCuts[${CUTS}];uniform vec3 uCutY[${CUTS}];` + 'uniform sampler2D uMirror;uniform vec2 uSize;uniform float uMirrorOn,uPlane,uGain;' +
-          `varying float vMoved;uniform int uBodies,uLamps;uniform vec3 uBody0[${BODIES}],uBody1[${BODIES}],uLampColor[${LAMPS}];uniform float uBodyGlow[${BODIES}];uniform vec4 uLampAt[${LAMPS}];` + (sunny ? `
+          `varying float vMoved;uniform int uBodies,uLamps;uniform vec3 uBody0[${BODIES}],uBody1[${BODIES}],uLampColor[${LAMPS}];uniform float uBodyGlow[${BODIES}];uniform vec4 uLampAt[${LAMPS}];
+          uniform int uOwnN;uniform vec4 uOwnA[${SWITCHED}],uOwnB[${SWITCHED}];uniform vec2 uOwnK[${SWITCHED}];uniform vec3 uOwn0[${SWITCHED}],uOwn1[${SWITCHED}];
+          float reach(int i){vec3 a=uOwnA[i].xyz,ab=uOwnB[i].xyz-a;return distance(a+ab*clamp(dot(vWp-a,ab)/max(dot(ab,ab),1e-6),0.,1.),vWp);}
+          // Lamplight here once every lamp with its own switch stands at its present level. What is left follows the room.
+          vec3 switched(vec3 own,vec3 n,vec3 room){
+            float all=max(max(own.r,own.g),max(own.b,1e-5)),mine=0.,now=0.;
+            for(int i=0;i<uOwnN;i++){
+              if(any(lessThan(vWp,uOwn0[i]))||any(greaterThan(vWp,uOwn1[i]))) continue;
+              if(reach(i)<uOwnA[i].w*1.2+.012) return own*uOwnK[i].y; // the lamp itself
+              // A globe counts as one point. A strip counts as three, and gives nothing upwards.
+              bool strip=uOwnB[i].w>0.;float e=0.;
+              for(int j=0;j<3;j++){
+                if(!strip&&j>0) break;
+                vec3 to=(strip?mix(uOwnA[i].xyz,uOwnB[i].xyz,(float(j)+.5)/3.):uOwnA[i].xyz)-vWp;float d=max(length(to),uOwnA[i].w);
+                e+=max(dot(n,to)/d,0.)/(d*d)*(strip?max(0.,to.y/d)/3.:1.);}
+              e*=uOwnK[i].x;mine+=e;now+=e*uOwnK[i].y;}
+            // The estimate ignores shade, so level off before it takes everything away.
+            float part=mine/all/.9;part=.9*part*pow(1.+part*part*part,-1./3.);
+            return own*(room*(1.-part)+(mine>0.?now/mine*part:0.));
+          }` + (sunny ? `
           uniform vec3 uSunAt,uSunLight;uniform mat4 uSunView;uniform highp sampler2DShadow uSunMap;
           // One-texel steps weighted 1-2-1 cancel the two-texel weave of the sheer curtains.
           float sunlit(vec3 n){
@@ -392,7 +447,7 @@ function photoArea({ renderer, info, lut }) {
           ${brass ? 'vec2 way=vWp.xz-uHole.xz;float off=length(way);if(uHole.w>0.&&abs(off-uHole.w)<.07&&vWp.y>uHole.y+.01&&vWp.y<uHole.y+2.08&&dot(way/off,uHoleWay.xy)>uHoleWay.z) discard;' : ''}
           vec3 lit=${light};
           ${lamp && `vec3 own=${lamp},day,lamp;balance(day,lamp);
-          lit=lit*${outside ? 'uOutside' : 'day'}+own*lamp;`}
+          lit=lit*${outside ? 'uOutside' : 'day'}+switched(own,inverseTransformDirection(nonPerturbedNormal,viewMatrix),lamp);`}
           // Surfaces that were shut away in the bake are black; once revealed they take the room's own light.
           float seen=vMoved*.7,inner=0.;
           for(int i=0;i<uBodies;i++){vec3 d=min(vWp-uBody0[i],uBody1[i]-vWp);if(min(min(d.x,d.y),d.z)>-.02){seen=max(seen,.4);inner=max(inner,uBodyGlow[i]);}}
@@ -420,7 +475,9 @@ function photoArea({ renderer, info, lut }) {
           radiance+=mirrored(normal,geometryViewDir,material.roughness)*open${leafy ? '*.25' : ''};
           ${floor ? 'if(uMirrorOn>.5&&abs(vWp.y-uPlane)<.02) radiance=textureLod(uMirror,vec2(gl_FragCoord.x/uSize.x,1.-gl_FragCoord.y/uSize.y),2.6).rgb;' : ''}`)
       shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-          {vec3 day,lamp;balance(day,lamp);totalEmissiveRadiance*=lamp;}`)
+          {vec3 day,lamp;balance(day,lamp);
+          for(int i=0;i<uOwnN;i++) if(reach(i)<uOwnA[i].w*1.2+.012) lamp=vec3(uOwnK[i].y);
+          totalEmissiveRadiance*=lamp;}`)
       if (seeThrough) shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
           float fr=.04+.96*pow(1.-clamp(abs(dot(normal,geometryViewDir)),0.,1.),5.);
           gl_FragColor=vec4(mirrored(normal,geometryViewDir,.03),clamp(fr,0.,1.)*.85+.015);`)
@@ -885,6 +942,26 @@ function photoArea({ renderer, info, lut }) {
     uniforms.uLamps.value = Math.min(LAMPS, on.length)
   }
 
+  // Bedside, floor and pendant lamps that are switched one by one.
+  const lampShape = new WeakMap()
+  function single(lamps, camera) {
+    const eye = new T.Vector3().setFromMatrixPosition(camera.matrixWorld), near = []
+    for (const [node, { room, on }] of info.lamp && lamps || []) {
+      if (!node.parent) continue
+      let shape = lampShape.get(node)
+      if (!shape) {
+        node.updateWorldMatrix(true, true)
+        lampShape.set(node, shape = { ...capsule(new T.Box3().setFromObject(node)), room: roomBounds(room), floor: roomElevation(room), top: roomElevation(room) + room.height })
+      }
+      near.push([shape, on(), shape.a.distanceTo(eye)])
+    }
+    near.sort((a, b) => a[2] - b[2]).slice(0, SWITCHED).forEach(([s, level], i) => {
+      uniforms.uOwnA.value[i].set(...s.a, s.radius); uniforms.uOwnB.value[i].set(...s.b, s.half); uniforms.uOwnK.value[i].set(s.power, level)
+      uniforms.uOwn0.value[i].set(s.room.x - .1, s.floor - .1, s.room.z - .1); uniforms.uOwn1.value[i].set(s.room.x + s.room.width + .1, s.top + .1, s.room.z + s.room.depth + .1)
+    })
+    uniforms.uOwnN.value = Math.min(SWITCHED, near.length)
+  }
+
   function shade(material, to) { quad.material = material; renderer.setRenderTarget(to); quad.render(renderer) }
 
   // Everything that changes the picture besides flames, water and screens.
@@ -893,6 +970,7 @@ function photoArea({ renderer, info, lut }) {
     for (const m of uniforms.uMove.value) list.push(...m.elements)
     for (let i = 0; i < uniforms.uBodies.value; i++) list.push(...uniforms.uBody0.value[i], ...uniforms.uBody1.value[i], uniforms.uBodyGlow.value[i])
     for (let i = 0; i < uniforms.uLamps.value; i++) list.push(...uniforms.uLampAt.value[i], ...uniforms.uLampColor.value[i])
+    for (let i = 0; i < uniforms.uOwnN.value; i++) list.push(...uniforms.uOwnA.value[i], uniforms.uOwnK.value[i].y)
     for (let i = 0; i < uniforms.uCutN.value; i++) list.push(...uniforms.uCuts.value[i], ...uniforms.uCutY.value[i])
     for (const twin of hung.values()) if (twin.visible) list.push(twin.id, ...twin.matrixWorld.elements)
     list.push(...uniforms.uHole.value, ...uniforms.uHoleWay.value, ...uniforms.uSunLight.value, ...uniforms.uSunAt.value, scene.children.length, ...scene.children.map(o => +o.visible))
@@ -959,6 +1037,7 @@ function photoArea({ renderer, info, lut }) {
       parts.update(effects?.movers, scene, camera)
       hang(effects?.meshes, effects?.hole)
       glow(effects?.glows, camera)
+      single(effects?.lamps, camera)
       const shadowed = info.suns ? castSun(performance.now()) : true
       if (info.suns) uniforms.uSunLight.value.copy(uniforms.uSunRGB.value).multiply(uniforms.uOutside.value).multiplyScalar(casters.length ? info.home.strength : 0)
       const calm = settled && reflected && shadowed && !above?.under && exposure.value === goal

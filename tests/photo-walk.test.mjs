@@ -7,8 +7,8 @@ import test from 'node:test'
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { createViewer } from '../server.mjs'
-import { builtInEffects, mover, movers } from '../src/appliances.js'
-import { movingParts, photoStudy, roomBalance, stillness, subpixel, sunVector, sunWeights } from '../src/photo-walk.js'
+import { builtInEffects, deviceBank, lamps, mover, movers, stripLights } from '../src/appliances.js'
+import { capsule, movingParts, photoStudy, roomBalance, stillness, subpixel, sunVector, sunWeights } from '../src/photo-walk.js'
 
 const slots = 40, bodies = 8
 const uniformSet = () => ({
@@ -58,6 +58,52 @@ test('没有对应烘焙模型的部件不占用名额', () => {
     assert.ok([...parts.slots.values()].every(s => s.i === 0))
     assert.ok(uniforms.uMove.value.every(m => m.equals(new T.Matrix4())))
   } finally { for (const fn of undo) fn() }
+})
+
+test('名额用完后，关好的部件让出名额', () => {
+  const n = slots + 3, block = i => new T.BoxGeometry(.4, 1, .02).translate(i, 0, 0), size = 24
+  const baked = new T.Mesh(mergeGeometries(Array.from({ length: n }, (_, i) => block(i))))
+  baked.userData.baked = true
+  const photo = new T.Scene(), live = new T.Scene(), uniforms = uniformSet(), parts = movingParts(uniforms), camera = new T.PerspectiveCamera(), undo = [], doors = []
+  photo.add(baked); photo.updateMatrixWorld(true)
+  for (let i = 0; i < n; i++) { const g = new T.Group(); g.add(new T.Mesh(block(i))); live.add(g); doors.push(g); undo.push(mover(g)) }
+  const number = i => baked.geometry.getAttribute('part').array[i * size]
+  try {
+    for (const g of doors) g.position.z = 1
+    parts.update(movers, photo, camera)
+    assert.equal(new Set(doors.slice(0, slots - 1).map((_, i) => number(i))).size, slots - 1)
+    assert.equal(number(n - 1), 0, '名额不够时先不动')
+    doors[0].position.z = 0
+    parts.update(movers, photo, camera)
+    assert.equal(number(0), 0)
+    assert.ok(number(slots - 1) > 0, '有门关上后再试一次')
+    assert.equal(new T.Vector3().applyMatrix4(uniforms.uMove.value[number(slots - 1)]).z, 1)
+  } finally { for (const fn of undo) fn() }
+})
+
+test('灯罩和灯带换算成发光体，逐灯开关与房间灯带分开', () => {
+  const box = (w, h, d) => new T.Box3(new T.Vector3(-w / 2, -h / 2, -d / 2), new T.Vector3(w / 2, h / 2, d / 2))
+  const globe = capsule(box(.12, .12, .12)), strip = capsule(box(1.4, .004, .026))
+  assert.ok(Math.abs(globe.radius - .06) < 1e-6 && globe.a.equals(globe.b) && globe.half === 0)
+  assert.ok(Math.abs(strip.b.x - strip.a.x - 1.374) < 1e-6 && strip.half === .7)
+
+  const lit = name => new T.Mesh(new T.BoxGeometry(.1, .1, .1), new T.MeshStandardMaterial({ name, emissive: 0xffffff, emissiveIntensity: 6 }))
+  const holders = new Map(), add = (item, mesh) => { const model = new T.Group(); mesh.userData.rcNode = 0; model.add(mesh); holders.set(item.id, { item, roomId: 'r', holder: new T.Group(), model }); return mesh }
+  const items = [{ id: 'a', name: '床头壁灯', room: 'r', asset: 'a.glb', interaction: { power: true, bindings: [{ node: 0, action: 'light', trigger: 'power', axis: 'y', amount: 1.5 }] } }, { id: 'c', name: '衣柜', room: 'r', asset: 'c.glb' }]
+  const globeMesh = add(items[0], lit('suite_globe')), led = add(items[1], lit('suite_led')), before = led.material
+  let cove = 1
+  const bank = deviceBank({ p: { rooms: [{ id: 'r' }], items }, itemHolders: holders, act() {}, texture: null }), strips = stripLights({ itemHolders: holders, level: () => cove })
+  bank.update(0, 0); strips.update()
+  assert.equal(lamps.get(globeMesh).on(), 1)
+  assert.equal(led.material.emissiveIntensity, 6)
+  bank.patch(bank.records.get('a'), { power: false }); cove = 0
+  for (let i = 0; i < 60; i++) bank.update(.1, 0)
+  strips.update()
+  assert.ok(lamps.get(globeMesh).on() < .001 && globeMesh.material.emissiveIntensity < .001)
+  assert.equal(led.material.emissiveIntensity, 0)
+  strips.dispose(); bank.dispose()
+  assert.equal(led.material, before)
+  assert.equal(lamps.size, 0)
 })
 
 test('水从模型的龙头口流出', () => {

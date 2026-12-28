@@ -1,7 +1,7 @@
 import {narration,narrationClips,narrator} from './narration.js'
 import {photoManifest,photoStudy,photoWalk,roomBalance} from './photo-walk.js'
 import {walkLighting} from './lighting.js'
-import {deviceBank,effectLayer,glows,mover,movers} from './appliances.js'
+import {deviceBank,effectLayer,glows,lamps,mover,movers,stripLights} from './appliances.js'
 import {catalog} from './interactions.js'
 import * as T from 'three'
 import {roomLevel,roomElevation,formatLevel,roomArea,roomBounds} from './geometry.js'
@@ -133,6 +133,7 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
   const world=devices({scene,p,rooms,nav,stops,settings,doors,act,itemHolders})
   const bank=deviceBank({p,itemHolders,saved:saved.units,act,texture:world.texture})
   bank.update(0,0)
+  const strips=stripLights({itemHolders,level:id=>Math.min(1.5,settings[id].cove/Math.max(8,p.rooms.find(r=>r.id===id).experience?.cove??mood('回家').cove))})
   // 照片级画面的灯光与日光分开烘焙，按各房间当前设置相对烘焙时的设置折算。
   const curtained=new Set(world.targets.filter(v=>v.key==='curtain').map(v=>v.r.id))
   const roomLight=id=>settings[id]&&roomBalance(settings[id],{...settings[id],...photo.bakedAt(id)},{kelvinToColor,curtained:curtained.has(id)})
@@ -166,7 +167,7 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
   pos=spawn(room,entrance(room))
   if(!pos) {
     room=p.rooms.find(r=>(pos=spawn(r)))
-    if(!room) {bank.dispose();world.dispose();rig.removeFromParent();throw Error('没有可用的安全落脚点，请检查房间与家具间距')}
+    if(!room) {strips.dispose();bank.dispose();world.dispose();rig.removeFromParent();throw Error('没有可用的安全落脚点，请检查房间与家具间距')}
   }
   for(const r of p.rooms) pick.add(new Option(formatLevel(roomLevel(r))+' · '+r.name,r.id))
   if(!p.share) for(const [key,label] of [['@south','南立面'],['@north','北立面']]) pick.add(new Option('观察 · '+label,key))
@@ -413,7 +414,9 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
       const title=document.createElement('strong')
       title.textContent=v.item.name+' · '+v.item.id
       row.append(title)
-      for(const key of ['power','open']) {
+      // 只有门和抽屉的柜子没有电源和强度。
+      const still=v.type==='custom'&&v.bound?.length&&!v.bound.some(b=>b.trigger==='power'||b.action==='spin')
+      for(const key of still?['open']:['power','open']) {
         if(key==='open'&&!catalog[v.type].openable&&!v.bound?.some(b=>b.trigger==='open')) continue
         btn(row,key==='power'?'电源':'开合',()=>act(room,'unit:'+v.item.id,key),v.state[key])
       }
@@ -423,7 +426,7 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
       output.textContent=range.value+'%'
       range.oninput=()=>{v.state.level=+range.value;output.textContent=range.value+'%'}
       range.onchange=save
-      row.append(range,output)
+      if(!still) row.append(range,output)
       if(v.type==='tv'&&(!v.item.asset||v.bound?.some(b=>b.action==='screen'))) {
         const label=document.createElement('label'),input=document.createElement('input')
         input.type='file';input.accept='video/*'
@@ -857,6 +860,7 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
     rig.rotation.y=yaw
     if(!xr) {camera.position.set(0,0,0);camera.rotation.set(pitch,0,0)}
     if(bank.update(dt,now)) controls()
+    strips.update()
     world.update(dt,now,room,show,[...bank.records.values()].some(v=>v.type==='tv'&&v.state.power))
     const carClosed=!!trip?.inCar
     for(const v of rooms) v.root.visible=!carClosed
@@ -902,7 +906,7 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
     const live=!wanted?'':photo.covers(room.id)?study?photo.follows(room.id)?'':'这里的照片级画面还不能跟随日照，先显示实时画面':night&&!photo.dims(room.id)?'这一区域还没有照片级夜景，先显示实时画面':'':'这里还没有照片级画面，先显示实时画面'
     if(live!==liveNote) {liveNote=live;if(live) message(live)}
     if(wanted&&!live&&photo.ready(room.id)) {
-      photo.draw(camera,room.id,{scene,layer:effectLayer,movers,glows,...world.fittings(),light:{night,room:roomLight,sun:photoStudy(study)}})
+      photo.draw(camera,room.id,{scene,layer:effectLayer,movers,glows,lamps,...world.fittings(),light:{night,room:roomLight,sun:photoStudy(study)}})
       modal.dataset.photo='on'
     }
     else {
@@ -967,7 +971,7 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
     renderer.shadowMap.autoUpdate=initialShadows;renderer.shadowMap.needsUpdate=true
     if(xr) xr.end().catch(()=>{})
     renderer.xr.enabled=false
-    audio.close();for(const fn of shut) fn();bank.dispose();world.dispose();rig.removeFromParent()
+    audio.close();for(const fn of shut) fn();strips.dispose();bank.dispose();world.dispose();rig.removeFromParent()
     parent.append(canvas);modal.close();modal.remove()
     finish()
   }
