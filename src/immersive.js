@@ -146,6 +146,7 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
   setShow()
   for(const [key,e] of itemHolders) if(e.cabinet&&!!e.cabinet.target!==!!doors['cab:'+key]) toggleCabinet(key)
   function spawn(r,near) {return nav.spawn(r,near)}
+  const eye=r=>Math.min(1.58,r.height-.18)
   // 分享包里写明的到访位置：从院门内望向入户门。
   // 机位标了 entry 的，是这间房的默认进房视角。
   const arrival=r=>{
@@ -173,7 +174,6 @@ export function immerse({p,exterior,rooms,scene,renderer,canvas,id,sky,sun,lamp,
   $('.rt-screen').append(canvas)
   modal.showModal()
   const level=()=>roomLevel(room)
-  const eye=r=>Math.min(1.58,r.height-.18)
   let base=roomElevation(room)
   const forward=(from,to)=>Math.atan2(from[0]-to[0],from[1]-to[1])
   function faceRoom() {
