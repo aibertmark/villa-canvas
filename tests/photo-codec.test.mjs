@@ -76,6 +76,13 @@ test('按位置切开，两份合起来是全部；共用贴图只带一次', ()
   assert.equal(packModel(model(), { grain: .001, within: () => false, image }), null)
 })
 
+test('相连的面整块归到一份，不从中间切开', () => {
+  const joined = model(), image = () => ({ data: Buffer.from('once'), mimeType: 'image/webp', shared: 0 })
+  readModel(joined).bytes(5).writeUInt16LE(1, 6) // 第二个面改用第一个面的顶点，两个面连成一块，外框中心在 x = 3
+  const count = within => { const b = packModel(joined, { grain: .001, within, image }); return b && readModel(Buffer.from(openModel(new Uint8Array(b), []))).json.accessors.at(-1).count }
+  assert.deepEqual([count(p => p[0] < 2.9), count(p => p[0] >= 2.9)], [null, 6])
+})
+
 test('整层压缩：反射光并入主图，起始房间的文件排在最前', async () => {
   const flat = (n, e) => gzipSync(Buffer.from(new Uint32Array(n).fill((e << 27 | 256 << 18 | 256 << 9 | 256) >>> 0).buffer)) // 每个点都是 2^(e-16)
   const files = { 'z_A.bin': flat(64 * 64, 15), 'z_sun.bin': Buffer.from(flat(2 * 32 * 32, 14)), 'z_vi.bin': flat(2 * 8, 15), 'z_B.glb': model(), 'z_Vi.glb': model() }, put = {}

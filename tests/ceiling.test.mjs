@@ -185,3 +185,11 @@ test('凹进去的窄段按 slot 决定做整块平吊', () => {
   assert.equal(covered(), false)
   assert.equal(covered(.6), true)
 })
+
+test('窄段两侧墙一样长时，边吊仍与墙平行', () => {
+  // 西侧中段凹进去，凹位上下两面墙都是 2 米长。
+  const shape = [[0, 1], [2, 1], [2, 0], [6, 0], [6, 5], [2, 5], [2, 2.4], [0, 2.4]]
+  const { positions: p } = ceilingParts(room({ contour: shape, ceiling: { type: 'floating', width: .6, drop: .3 } })).find(v => v.material === 'led')
+  assert.ok(Math.min(...p.filter((_, i) => i % 3 === 0)) > 2.5)
+  for (let i = 0; i < p.length; i += 3) if (p[i + 2] > 1.2 && p[i + 2] < 3.8 && p[i] < 4) assert.ok(p[i] < 2.7)
+})

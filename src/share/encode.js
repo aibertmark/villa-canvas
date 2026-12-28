@@ -85,7 +85,22 @@ function planes(codes, count, n, top) {
   return { width, out }
 }
 
-/** 压缩一组模型，没有面时返回 null。grain 是位置精度（米），channel 是光照贴图坐标的编号，within(中心点) 决定保留哪些面，
+/** 按外框中心决定每一块相连的面归哪一批。整块不拆：漫游按相连的整块认门扇，切开的门套会被当成门扇带走。 */
+function piecesWithin(position, index, within) {
+  const count = position.length / 3, parent = Int32Array.from({ length: count }, (_, i) => i), boxes = new Map(), chosen = new Map()
+  const top = i => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i }
+  for (let i = 0; i < index.length; i += 3) { const a = top(index[i]); parent[top(index[i + 1])] = a; parent[top(index[i + 2])] = a }
+  for (const v of index) {
+    const k = top(v)
+    let b = boxes.get(k)
+    if (!b) boxes.set(k, b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity])
+    for (let c = 0; c < 3; c++) { const x = position[v * 3 + c]; if (x < b[c]) b[c] = x; if (x > b[c + 3]) b[c + 3] = x }
+  }
+  for (const [k, b] of boxes) chosen.set(k, within([0, 1, 2].map(c => (b[c] + b[c + 3]) / 2)))
+  return Uint8Array.from({ length: count }, (_, i) => chosen.get(top(i)) ? 1 : 0)
+}
+
+/** 压缩一组模型，没有面时返回 null。grain 是位置精度（米），channel 是光照贴图坐标的编号，within(中心点) 决定保留哪些相连的整块，
  * bounce(顶点号) 给出并入顶点光照的反射光，image(字节, 类型, 用途) 返回 { mimeType, data?, shared? }。 */
 export function packModel(data, { grain, channel, within, bounce, image }) {
   const { json, bytes, values } = readModel(data), accessors = [], streams = [], chunks = [], taken = new Set()
@@ -99,8 +114,7 @@ export function packModel(data, { grain, channel, within, bounce, image }) {
     if (p.targets || taken.has(p.attributes.POSITION)) throw Error('模型结构不支持压缩。')
     taken.add(p.attributes.POSITION)
     const position = values(p.attributes.POSITION), all = p.indices === undefined ? Uint32Array.from({ length: position.count }, (_, i) => i) : values(p.indices).out
-    const middle = (i, c) => (position.out[all[i] * 3 + c] + position.out[all[i + 1] * 3 + c] + position.out[all[i + 2] * 3 + c]) / 3
-    const index = within ? all.filter((_, i) => { const f = i - i % 3; return within([middle(f, 0), middle(f, 1), middle(f, 2)]) }) : all
+    const keep = within && piecesWithin(position.out, all, within), index = keep ? all.filter(v => keep[v]) : all
     if (!index.length) { p.empty = true; continue }
     // 顶点按首次使用的先后重排，没用到的丢掉。
     const place = new Int32Array(position.count).fill(-1), order = [], codes = new Uint32Array(index.length)
