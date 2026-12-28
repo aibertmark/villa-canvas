@@ -458,9 +458,10 @@ function photoArea({ renderer, info, lut }) {
   // stepping into its room does not stall. The clipping state only changes by rendering, hence the empty scene.
   const nothing = new T.Scene()
   async function prepare(piece) {
-    // The render targets are made by the first drawing.
-    while (!target && !closed) await new Promise(done => setTimeout(done, 50))
     if (closed) return
+    // Do not wait for the first drawing to make the targets: a floor entered through a room that needs
+    // every piece is not drawn until this is done.
+    if (!target) { const size = renderer.getDrawingBufferSize(new T.Vector2()); resize(size.x, size.y) }
     const lens = new T.PerspectiveCamera()
     for (const planes of mirror ? [[], [clip]] : [[]]) {
       const was = [renderer.getRenderTarget(), renderer.clippingPlanes, renderer.toneMapping]
