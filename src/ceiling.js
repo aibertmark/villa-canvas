@@ -87,6 +87,8 @@ function trimArms(contour, width, thickness, slot, skip) {
     if ([at(-1), k, at(1), next.index].some(i => skip.open(index[i])) || skip.blocked(box)) continue
     arms.push(box)
     const gone = late ? [at(1), at(2)] : [at(-1), k], lostWalls = late ? [k, at(1)] : [at(-1), k]
+    // 两侧墙一样长时，截口正好落在另一侧的转角上：那段零长度的墙一并去掉，否则边吊会斜穿房间。
+    if (Math.abs(after.length - before.length) < EPS) { gone.push(at(1)); lostWalls.push(at(1)) }
     points = points.map((p, i) => i === (late ? k : at(1)) ? spot(late ? 0 : end.length, depth) : p).filter((_, i) => !gone.includes(i))
     index = index.filter((_, i) => !lostWalls.includes(i))
     k = -1
