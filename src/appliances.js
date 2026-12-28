@@ -13,6 +13,9 @@ export function mover(object,info={}) {
 }
 // Small lights that switch on in the walk, also shown in the photo view: light -> {gain, down?}.
 export const glows=new Map()
+// Lamps with a switch of their own. The photo view has their light baked in and scales it: glowing part -> {on, room}.
+// on() is the present brightness as a multiple of the one the bake was made with.
+export const lamps=new Map()
 export const effectLayer=7
 const effect=o=>{o.traverse(v=>v.layers.enable(effectLayer));return o}
 const charcoal=0x263138, ivory=0xe1e4de, steel=0x9fa9aa, brass=0xb69365
@@ -317,6 +320,30 @@ export function bindMotion(node,b) {
   }
 }
 
+const glowing=o=>o.isMesh&&/led|glow/i.test(o.material?.name)&&o.material.emissive?.getHex()>0
+/** Light strips built into furniture dim and switch with the room's cove lights. level(roomId) is a multiple of the saved setting. */
+export function stripLights({itemHolders,level}) {
+  const seen=new Map(),sets=new Map()
+  return {
+    update() {
+      for(const [id,e] of itemHolders) {
+        if(!e.model||seen.get(id)===e.model) continue
+        seen.set(id,e.model)
+        if(identify(e.item)==='lamp') continue
+        e.model.traverse(o=>{
+          if(!glowing(o)) return
+          const key=e.roomId+':'+o.material.uuid
+          if(!sets.has(key)) sets.set(key,{room:e.roomId,prev:o.material,own:o.material.clone(),full:o.material.emissiveIntensity,meshes:[]})
+          const s=sets.get(key)
+          s.meshes.push(o);o.material=s.own
+        })
+      }
+      for(const s of sets.values()) s.own.emissiveIntensity=s.full*level(s.room)
+    },
+    dispose(){for(const s of sets.values()) {for(const o of s.meshes) o.material=s.prev;s.own.dispose()}sets.clear();seen.clear()}
+  }
+}
+
 export function deviceBank({p,itemHolders,saved,act,texture}) {
   const records=new Map()
   for(const item of p.items||[]) {
@@ -384,6 +411,16 @@ export function deviceBank({p,itemHolders,saved,act,texture}) {
       dispose.push(()=>{mesh.removeFromParent();mesh.geometry.dispose();mesh.material.dispose()})
       videoScreen(mesh)
     }
+    // Brightness as a multiple of the saved setting, which is the one a bake is made with.
+    const was=stateFor(item),bright=()=>Math.min(2,r.enabled*state.level/Math.max(5,was.power?was.level:80))
+    const switched=node=>{lamps.set(node,{room,on:bright});dispose.push(()=>lamps.delete(node))}
+    if(type==='lamp'&&item.asset&&!bindings.some(b=>b.action==='light')) model.traverse(o=>{
+      if(!glowing(o)) return
+      const prev=o.material,own=o.material=prev.clone(),full=prev.emissiveIntensity
+      updates.push(()=>{own.emissiveIntensity=full*bright()})
+      switched(o)
+      dispose.push(()=>{o.material=prev;own.dispose()})
+    })
     for(const b of bindings) {
       const node=b.node===-1?model:nodes.get(b.node)
       if(!node) {r.missing.push(b.node);continue}
@@ -408,6 +445,7 @@ export function deviceBank({p,itemHolders,saved,act,texture}) {
           dispose.push(()=>{o.material=prev;mats.forEach(m=>m.dispose())})
         })
         if(!count) r.missing.push(b.node)
+        if(b.action==='light'&&type==='lamp'&&b.trigger==='power') switched(node)
       }
     }
     if(type==='lamp'&&!item.asset) model.traverse(o=>{
