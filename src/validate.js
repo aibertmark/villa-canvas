@@ -1,6 +1,7 @@
 import {actions,checkConfig,deviceTypes,moods,roomKeys,sounds,stateKeys} from './interactions.js'
 import { linkKeys,linkFields,activities,stairFields,fireFields,machiningFields } from './detail.js'
 import { checks } from './review.js'
+import { budgetItem, budgetSections } from './budget-items.js'
 import { routeInside, resolveWalls } from './design.js'
 // 所有坐标均为米。房间默认从 (x, 0, z) 向坐标正方向延伸，v2 支持多边形轮廓与门窗开口；共用边界不算重叠。
 import {
@@ -50,6 +51,33 @@ function checkRoutePath(points, at, owner, rooms, insideRoom, [low, high]) {
 function contains(room, contour, [x, y, z]) {
   const elev = roomElevation(room)
   return y >= elev - EPS && y <= elev + room.height + EPS && pointInPolygon(x, z, contour, EPS)
+}
+
+/** 预算设置：只存改过的项目，没写的用参考价和自动量取的数量。 */
+function checkBudget(b) {
+  fields(b, 'budget', [], ['region', 'management', 'contingency', 'lines', 'extra'])
+  if (b.region !== undefined) range(b.region, 'budget.region', .3, 3, '')
+  for (const k of ['management', 'contingency']) if (b[k] !== undefined) range(b[k], 'budget.' + k, 0, .5, '')
+  const line = (v, at) => {
+    if (v.quantity !== undefined) range(v.quantity, at + '.quantity', 0, 1e6, '')
+    if (v.rates !== undefined) vec(v.rates, at + '.rates', 3, 0, 1e8)
+    for (const k of ['include', 'local']) if (v[k] !== undefined && typeof v[k] !== 'boolean') fail(at + '.' + k, '须是 true 或 false')
+    if (v.note !== undefined) text(v.note, at + '.note', 200)
+  }
+  if (b.lines !== undefined) {
+    if (!isRecord(b.lines)) fail('budget.lines', '须是 JSON 对象')
+    for (const [id, v] of Object.entries(b.lines)) {
+      if (!budgetItem.has(id)) fail('budget.lines', '出现未知的预算项目')
+      fields(v, 'budget.lines.' + id, [], ['quantity', 'rates', 'include', 'note'])
+      line(v, 'budget.lines.' + id)
+    }
+  }
+  if (b.extra !== undefined) group(b.extra, 'budget.extra', 0, 100, ['section', 'unit', 'quantity', 'rates'], ['include', 'local', 'note'], (v, at) => {
+    if (budgetItem.has(v.id)) fail(at + '.id', '与系统自带的预算项目重复')
+    choice(v.section, at + '.section', budgetSections.map(s => s.id))
+    text(v.unit, at + '.unit', 12)
+    line(v, at)
+  })
 }
 
 function experience(v,path,allowed) {
@@ -214,7 +242,7 @@ export function validateProject(value,{repair=false}={}) {
   if (version !== 1 && version !== 2) fail('version', '当前仅支持数字版本 1 或 2')
   const v2 = version === 2
   fields(value, '项目', ['version', 'title', 'rooms', 'materials', 'routes'],
-    v2 ? ['facade','site','experience','lighting','kelvin','links','building','review', 'comparison', 'wallThicknessMm', 'items', 'cameras', 'floorplan', 'render', 'walls', 'measurements'] : [])
+    v2 ? ['budget','facade','site','experience','lighting','kelvin','links','building','review', 'comparison', 'wallThicknessMm', 'items', 'cameras', 'floorplan', 'render', 'walls', 'measurements'] : [])
   experience(value.experience,'experience',['night','show','autoTour','rotate'])
   if (value.lighting!==undefined) choice(value.lighting,'lighting',['day','night','warm2700','cool4000'])
   if (value.kelvin!==undefined) integer(value.kelvin,'kelvin',2000,6500)
@@ -237,6 +265,7 @@ export function validateProject(value,{repair=false}={}) {
     if (f.pitch!==undefined) range(f.pitch,'facade.pitch',10,45,'°')
     if (f.overhang!==undefined) range(f.overhang,'facade.overhang',0,1.2)
   }
+  if (value.budget !== undefined) checkBudget(value.budget)
   if (value.review !== undefined) {
     fields(value.review, 'review', ['width','height','sill'], [])
     integer(value.review.width, 'review.width', 100, 5000)

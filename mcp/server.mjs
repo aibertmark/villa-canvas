@@ -18,6 +18,7 @@ const instructions = `Villa Canvas 本地户型与装修设计工具。
 - 外立面与坡屋顶用 rc_set_style_and_lighting 的 set_facade，rc_get_summary 的 facade 列出参数与屋顶。门扇样式与拱顶用 rc_edit_opening 的 leaf、top。同层不同标高（入户台阶、错层踏步）用 rc_check_circulation 查步行路线，结果不是无障碍通行。
 - 平面测距用 rc_measure：两点距离可吸附墙角、墙面和家具边；给 item 查家具离墙距离与净距。结果是设计图数据，不是实测。
 - 设备与场景先调用 rc_get_interactions。rc_configure_device 绑定模型节点，rc_control_devices 按 ID 独立操作，rc_set_experience 设置环境或场景。只控制虚拟状态。
+- 装修预算用 rc_budget：show 看低、中、高三档总价和分类，set_item 把参考单价换成报价，add_item 补上图上没有的工程，export 导出 Excel。结果是估算，转告用户时要说明，不要当成报价。
 - 误操作用 rc_manage_snapshots 的 undo 回滚。
 - 不要把推测尺寸写成实测值。解锁尺寸、标记已核实、云端 AI（识图、AI 精修、AI 规划）、云端渲染、外网下载素材、覆盖原始结构基准和永久删除都须先征得用户同意，相应动作要求显式确认参数。
 - 写实漫游用 rc_blender_and_render 的 walk_status、set_walk_quality、bake_walk、cloud_bake。bakeSize 为 256 地面预览、2048 或 4096 全表面。先传 dryRun=true，确认后再烘焙。修改几何或材质后查看 stale。

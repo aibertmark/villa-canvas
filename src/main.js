@@ -21,6 +21,7 @@ import { assetQaSection, pickRegion, renderCloudConfigSection } from './render-e
 import { halfExtent, localOf, roomAt } from './plan-tools.js'
 import { createScene } from './scene.js'
 import { sunPanel } from './sun-panel.js'
+import { budgetPanel } from './budget-panel.js'
 import { forgetLibrary, libraryPanel } from './library-panel.js'
 import { $, all, button, el, pressed, saveText } from './dom.js'
 import { ROUTE_NAMES, SURFACE_NAMES, TOOLS, drawingLink, materialCard, reflectTool, routeList, scopePicker, surfaceTabs, usageHint } from './panels.js'
@@ -3533,6 +3534,7 @@ function start({ project: initial, source, readOnly, revision, client }) {
     },
     calibrate: () => calibratePanel(),
     cad: () => cadPanel(),
+    budget: () => budgetPanel(panel, { design: activeDesign(), project, other, scheme, notify, changed: render }),
     blender: () => blenderPanel(),
     photo: () => photo.draw(panel),
     render: () => renderPanel(),

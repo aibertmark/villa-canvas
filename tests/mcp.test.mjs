@@ -17,7 +17,7 @@ import { createViewer, savePrivateProject } from '../server.mjs'
 const repo = fileURLToPath(new URL('..', import.meta.url))
 const toolNames = ['rc_get_summary', 'rc_get_room_detail', 'rc_edit_room', 'rc_edit_opening', 'rc_edit_wall', 'rc_batch_geometry',
   'rc_set_style_and_lighting', 'rc_edit_furniture', 'rc_plan_mep', 'rc_run_audit', 'rc_measure', 'rc_check_circulation', 'rc_export_cad',
-  'rc_blender_and_render', 'rc_manage_snapshots','rc_get_interactions','rc_configure_device','rc_control_devices','rc_set_experience','rc_floorplan','rc_asset_library','rc_share_link','rc_clients']
+  'rc_blender_and_render', 'rc_manage_snapshots','rc_get_interactions','rc_configure_device','rc_control_devices','rc_set_experience','rc_floorplan','rc_asset_library','rc_share_link','rc_clients','rc_budget']
 
 // Every test works on a copy of the fictional samples in a temporary directory.
 async function workspace(t, sample = 'tour.json') {
@@ -60,7 +60,7 @@ const file = root => join(root, 'private', 'project.json')
 const disk = async root => JSON.parse(await readFile(file(root), 'utf8'))
 const roomOf = (p, id) => p.rooms.find(r => r.id === id)
 
-test('stdio 进程完成握手，列出 23 个工具与只读资源，输出不混入日志', async t => {
+test('stdio 进程完成握手，列出 24 个工具与只读资源，输出不混入日志', async t => {
   const root = await workspace(t)
   const transport = new StdioClientTransport({ command: process.execPath, args: [join(repo, 'mcp', 'server.mjs'), '--tour', '--root', root], stderr: 'ignore' })
   const client = new Client({ name: 'stdio-test', version: '1.0.0' })
@@ -354,6 +354,41 @@ test('材质、连续色温、单价与 A/B 方案互不串写', async t => {
   await call('rc_set_style_and_lighting', { action: 'copy_scheme', to: 'A' })
   project = await disk(root)
   assert.deepEqual(project.comparison.other.rooms, project.rooms)
+})
+
+test('装修预算：查看、改价、加项、A/B 分开保存并导出 Excel', async t => {
+  const root = await workspace(t), { call, fails } = await connect(t, { root })
+  const first = await call('rc_budget', { action: 'show' })
+  assert.ok(first.total.low < first.total.mid && first.total.mid < first.total.high)
+  assert.match(first.note, /不是报价/)
+  assert.equal((await disk(root)).budget, undefined)
+  const { sections: [surface] } = await call('rc_budget', { action: 'show', section: 'surface' })
+  assert.ok(surface.items.every(i => i.quantity > 0 && i.rates.length === 3))
+
+  const preview = await call('rc_budget', { action: 'set_item', id: 'sofa', price: 9000, dryRun: true })
+  assert.deepEqual([preview.saved, preview.item.rates], [false, [9000, 9000, 9000]])
+  assert.equal((await disk(root)).budget, undefined)
+  await call('rc_budget', { action: 'set_item', id: 'sofa', low: 5000, mid: 8000, high: 12000, note: '门店报价' })
+  const added = await call('rc_budget', { action: 'add_item', section: 'civil', name: '虚构扩建', unit: '项', quantity: 1, price: 50000 })
+  assert.equal(added.item.amounts[0], 50000)
+  await call('rc_budget', { action: 'set_options', region: 1.1, scheme: 'B' })
+  let project = await disk(root)
+  assert.deepEqual([project.budget.lines.sofa.rates, project.budget.region, project.comparison.other.budget.region], [[5000, 8000, 12000], undefined, 1.1])
+
+  await fails('rc_budget', { action: 'set_item', id: 'sofa', low: 5 }, /一起给出/)
+  await fails('rc_budget', { action: 'set_item', id: 'sofa', low: 5, mid: 4, high: 6 }, /从低到高/)
+  await fails('rc_budget', { action: 'set_item', id: 'sofa', name: '改名' }, /不能改/)
+  await fails('rc_budget', { action: 'set_item', id: 'ghost', quantity: 1 }, /没有编号/)
+  await fails('rc_budget', { action: 'remove_item', id: 'sofa' }, /只能删除自己添加的/)
+
+  const { file: made } = await call('rc_budget', { action: 'export' })
+  assert.match(made, /^private\/exports\/budget-A-.*\.xlsx$/)
+  assert.deepEqual([...(await readFile(join(root, made))).subarray(0, 2)], [0x50, 0x4b])
+  await call('rc_budget', { action: 'remove_item', id: added.item.id })
+  await call('rc_budget', { action: 'set_item', id: 'sofa', clear: ['rates', 'note'] })
+  project = await disk(root)
+  assert.equal(project.budget, undefined)
+  assert.deepEqual((await call('rc_budget', { action: 'show' })).total, first.total)
 })
 
 test('家具增删移转、拆解优化、布局规划与定制柜加工', async t => {

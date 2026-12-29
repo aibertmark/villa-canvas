@@ -1,6 +1,7 @@
 import { interactionTools } from './interaction.mjs'
 import { photoStatus, startPhoto, stopPhoto } from '../src/render/photo-jobs.js'
 import { cloudStatus, planCloud, startCloud, stopCloud, undoCloud, useCloud } from '../src/render/photo-cloud-jobs.js'
+import { budgetTools } from './budget.mjs'
 import { libraryTools } from './library.mjs'
 import { clientTools } from './clients.mjs'
 import { shareTools } from './share.mjs'
@@ -261,7 +262,7 @@ async function writeExport(root, name, content) {
     await mkdir(directory).catch(e => { if (e.code !== 'EEXIST') throw e })
     if (!(await lstat(directory)).isDirectory()) throw Error('导出目录不能是文件或符号链接。')
   }
-  await writeFile(path.join(directory, name), content, { encoding: 'utf8', flag: 'wx' })
+  await writeFile(path.join(directory, name), content, { flag: 'wx' })
   return 'private/exports/' + name
 }
 
@@ -1275,6 +1276,7 @@ export function createTools(store) {
 
   interactionTools(store,{define,edit,common,readOnlyHint,itemOf})
   libraryTools(store, { define, edit })
+  budgetTools(store, { define, edit, common, writeExport })
   shareTools(store, { define })
   clientTools(store, { define })
   return tools
