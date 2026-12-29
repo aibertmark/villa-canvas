@@ -391,6 +391,26 @@ test('装修预算：查看、改价、加项、A/B 分开保存并导出 Excel'
   assert.deepEqual((await call('rc_budget', { action: 'show' })).total, first.total)
 })
 
+test('AI 核算：先取资料，再预演和一次写入', async t => {
+  const root = await workspace(t), { call, fails } = await connect(t, { root })
+  const { task, data } = await call('rc_budget', { action: 'review', city: '虚构市', brief: '控制总价' })
+  assert.match(task, /只输出一个 JSON 对象/)
+  assert.deepEqual([data.city, data.request], ['虚构市', '控制总价'])
+  const [first] = data.items.filter(i => !i.fixed && i.rates[0] > 100), rates = first.rates.map(v => Math.round(v * 1.2))
+  const advice = { region: { value: 1.1, reason: '测试' }, items: [{ id: first.id, rates, reason: '测试' }, { id: 'ghost', rates }], missing: [{ section: 'civil', name: '虚构加固', unit: '项', quantity: 1, rates: [1000, 2000, 3000], reason: '测试' }], notes: ['说明'] }
+  const trial = await call('rc_budget', { action: 'apply', advice, dryRun: true })
+  assert.deepEqual([trial.saved, trial.applied.length, trial.dropped.length], [false, 3, 1])
+  assert.equal((await disk(root)).budget, undefined)
+  const saved = await call('rc_budget', { action: 'apply', advice })
+  assert.ok(saved.total.mid > saved.before.mid)
+  const { budget } = await disk(root)
+  assert.deepEqual([budget.region, budget.lines[first.id].rates, budget.extra[0].name], [1.1, rates, '虚构加固'])
+  const twice = await call('rc_budget', { action: 'apply', advice: { missing: [{ ...advice.missing[0], name: '厨卫防水' }] }, dryRun: true })
+  assert.deepEqual([twice.applied.length, twice.changed], [0, false])
+  assert.match(twice.dropped[0], /相近/)
+  await fails('rc_budget', { action: 'apply' }, /advice/)
+})
+
 test('家具增删移转、拆解优化、布局规划与定制柜加工', async t => {
   const root = await workspace(t)
   const { call, fails } = await connect(t, { root })

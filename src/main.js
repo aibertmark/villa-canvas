@@ -3534,7 +3534,7 @@ function start({ project: initial, source, readOnly, revision, client }) {
     },
     calibrate: () => calibratePanel(),
     cad: () => cadPanel(),
-    budget: () => budgetPanel(panel, { design: activeDesign(), project, other, scheme, notify, changed: render }),
+    budget: () => budgetPanel(panel, { design: activeDesign(), project, other, scheme, readOnly, notify, changed: render }),
     blender: () => blenderPanel(),
     photo: () => photo.draw(panel),
     render: () => renderPanel(),

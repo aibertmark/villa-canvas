@@ -15,6 +15,7 @@ import { evidence, ledger, setRevisions, startShare } from './src/share/jobs.js'
 import { generateBoqCsv, generateCadDxf, generateCadSvg } from './src/cad.js'
 import { calibrateProjectDimensions } from './src/calibrate.js'
 import { parseDxf } from './src/dxf-rooms.js'
+import { askBudgetAI } from './src/budget-ai.js'
 import { planFurnitureWithAI } from './src/furniture-ai.js'
 import {
   importPolyHavenHdri, importPolyHavenTexture, searchBlenderKit, searchPolyHaven
@@ -833,6 +834,16 @@ export async function createViewer({ root = appRoot, example = false, driveId, d
         return send(200, JSON.stringify(result), '.json')
       } catch (err) {
         return send(err.status || 400, JSON.stringify({ error: err.message || 'AI 水电规划失败。' }), '.json')
+      }
+    }
+
+    if (req.method === 'POST' && url === '/api/budget/ai') {
+      if (example) return send(405, JSON.stringify({ error: '示例项目不调用 AI。' }), '.json')
+      try {
+        const { project, city, brief } = JSON.parse((await readBuffer(req, maxProjectBytes)).toString('utf8'))
+        return send(200, JSON.stringify(await askBudgetAI({ root, project: validateProject(project), city, brief })), '.json')
+      } catch (err) {
+        return send(err.status || 400, JSON.stringify({ error: err.message || 'AI 核算没有完成。' }), '.json')
       }
     }
 
