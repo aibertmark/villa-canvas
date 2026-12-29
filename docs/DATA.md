@@ -120,6 +120,18 @@ private/
 | 材质 | `roughness` 控制粗糙度，`tileMeters` 指贴图重复尺度，`grainAngle` 为纹理角度。 |
 | 材质与家具 | `spec` 为规格，`unitPrice` 为人民币单价。面材按净面积加 5% 损耗估算，家具按明确录入的单件计价。缺价时小计仅代表已报价部分。 |
 
+## 装修预算
+
+v2 项目的 `budget` 只记录改过的内容，不写时全部用参考单价和自动量取的数量。两套方案各存一份。
+
+| 字段 | 说明 |
+| --- | --- |
+| `region`、`management`、`contingency` | 地区系数（0.3 至 3，默认 1）、施工管理费率（默认 0.08）、不可预见费率（默认 0.1） |
+| `lines` | 以项目编号为键，编号见 `src/budget-items.js`。每项可写 `quantity` 数量、`rates` 三档单价、`include` 是否计入、`note` 备注 |
+| `extra` | 自己添加的项目，最多 100 项。每项含 `id`、`section` 分类、`name`、`unit`、`quantity`、`rates`，可选 `include`、`local`（随地区系数浮动）、`note` |
+
+例如 `{"region":1.1,"lines":{"sofa":{"rates":[5000,8000,12000],"note":"门店报价"}}}`。预算只存在本机，不会写进发给客户的链接。
+
 ## v2 深化复核可选字段
 
 - 项目 `review` 记录通行试算目标。默认 `{"width":800,"height":2000,"sill":0}`，均为毫米。这是试算起点，具体值按项目选择。
