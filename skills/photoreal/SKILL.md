@@ -18,7 +18,7 @@ description: 用本机 Blender Cycles 为 Villa Canvas 项目制作照片级画�
 | 全新的户型 | 按“新户型”一节，配置自动生成 | 与更新一层相同。手工做到样板间程度以天计 |
 | 只要一张图 | 按“单张效果图” | 几分钟到几十分钟 |
 
-`photo_status`、`photo_update`、`photo_stop`、`photo_guide` 都是 `rc_blender_and_render` 的 action。`photo_update` 先传 `dryRun: true`，把楼层和时间告诉用户再开始。它在后台独立运行，关掉页面或重启服务都不影响，网页的「照片级」面板显示同一份进度。
+`photo_status`、`photo_update`、`photo_stop`、`photo_guide` 都是 `rc_blender_and_render` 的 action。`photo_update` 先传 `dryRun: true`，把楼层和时间告诉用户，做完“渲染前检查”再开始。它在后台独立运行，关掉页面或重启服务都不影响，网页的「照片级」面板显示同一份进度。
 
 `recolor` 只适合不改变反光颜色的小面积改动。大面积换色会改变周围墙面染上的颜色，要完整重算。
 
@@ -116,6 +116,39 @@ GPU 由 `photo_gpu.py` 在每个脚本之前切换。不要为了支持 GPU 去�
 
 `recolor` 每条用 `texture` 按图片名片段选中材质，`skip` 排除，`like` 照抄另一种材质，或者用 `color`、`rough`、`metal` 直接指定。
 
+## 渲染前检查
+
+一层要算半小时以上，多数毛病在算之前就能看出来。每次 `photo_update` 或 `photo_cloud` 正式开始前都做一遍，几分钟，全在本机，不花钱。有一项不对就先改好，不要边算边碰运气。
+
+1. **素材体检。** `{"action":"asset_qa"}`，先处理缺文件、没有贴图坐标和面重叠。
+2. **查漏掉的专门处理。** 只有手工写的 `decor.py` 需要查。它用 `styled()` 一类的判断，拿 `reference.json` 里的 `style`（素材、尺寸、缩放）和项目里的家具比，对不上就跳过这件家具的专门做法，不会报错。扶手、玻璃、台面常常是在那里重做的，跳过后露出的是原模型的粗糙零件。把 `decor.py` 里按编号提到、`style` 又对不上的家具全部列出来，和上次验收时的名单比。新出现的逐件看：仍要那套做法，就改 `reference.json` 和 `decor.py`；不再需要，就记进名单。
+3. **更新场景。** 在项目文件夹执行下面的命令，不带楼层就只建模和布置，约 1 分钟，得到的 `scene/final.blend` 就是正式烘焙用的场景：
+
+   ```bash
+   node src/render/photo-jobs.js run "$PWD" "$(uuidgen)"
+   ```
+
+4. **本机试渲。** 把下面的脚本存到 `private/photo-studio/checks/`，在 `private/photo-studio` 里运行。每个房间至少两个方向，这次改过的地方要有近景，十几张约半分钟：
+
+   ```python
+   # Blender -b --factory-startup scene/final.blend --python checks/still.py -- 输出目录
+   import bpy, sys
+   from mathutils import Vector
+   VIEWS = {'名称': ((0, 0, 1.6), (0, 3, 1.2))}  # 机位、看向点，用 Blender 坐标，单位米
+   s = bpy.context.scene; s.render.engine = 'CYCLES'; s.cycles.samples = 16; s.cycles.use_denoising = True
+   s.render.resolution_x, s.render.resolution_y, s.render.resolution_percentage = 720, 540, 100
+   s.render.image_settings.file_format = 'JPEG'; s.render.use_persistent_data = True
+   d = bpy.data.cameras.new('试渲'); o = bpy.data.objects.new('试渲', d); s.collection.objects.link(o); s.camera = o
+   d.angle = 1.43; d.clip_start = .03
+   for name, (at, to) in VIEWS.items():
+       o.location = at; o.rotation_euler = (Vector(to) - Vector(at)).to_track_quat('-Z', 'Y').to_euler()
+       s.render.filepath = f'{sys.argv[-1]}/{name}.jpg'; bpy.ops.render.render(write_still=True)
+   ```
+
+5. **逐张看。** 和上次验收的画面比，除了这次要改的地方，其他都应该一样。重点看扶手、玻璃、踏步、柜门、灯具和换过素材的家具。机位留着下次用，机位钻进柜子或墙里的要调整。
+
+试渲看不出光照贴图造成的毛病，例如接缝发黑、碎小面片上的杂色、墙脚漏光，这些仍要靠成品验收。
+
 ## 踩过的坑
 
 **光照**
@@ -131,6 +164,7 @@ GPU 由 `photo_gpu.py` 在每个脚本之前切换。不要为了支持 GPU 去�
 - 场景文件里存的是贴图的绝对路径。项目文件夹移动后会自动从建模开始重算，不要用 `PHOTO_ADOPT` 跳过。
 - 枕头、窗帘是双层薄壳，里层没有光，会透出黑斑。shell 负责修补，但马桶盖和座圈本来就是贴合的，要排除。
 - 两个面完全重合会闪或发黑。错开 1 毫米以上，或者删掉看不见的那个。
+- 家具换了模型文件，哪怕外形一样，`decor.py` 也会当成换了家具，悄悄跳过专门做法。换素材时同步改 `reference.json`。
 - 外来模型的贴图坐标层名字各不相同，合并时会取错。统一成 `UV0`、`LM`、`BX`，材质节点里的名字也要一起改。
 - 程序材质（噪波、渐变、节点运算）GLTF 带不走，导出前要转成贴图或顶点色。
 - 顶点色在导入导出时会被再乘一次。底色放 `_COL`，光照放自己的属性。
@@ -196,7 +230,7 @@ GPU 由 `photo_gpu.py` 在每个脚本之前切换。不要为了支持 GPU 去�
 
 1. 选一个采光最好的房间，写 `decor.py`，用低采样出静帧反复调材质和光，请用户确认样片。只写 `decor.py`、不写 `house.json` 也可以，其余仍自动生成。
 2. 要自己定分区时写 `house.json`（不要带 `auto`），先只写一层。`light` 填建模时的灯光设置。写了它就不再自动推算，轮廓以后再改要重做分区。
-3. 写 `reference.json`：`items` 里每件家具记 `style`（素材、尺寸、缩放）和 `at`（`RC_Item_<id>` 的世界矩阵），`rooms` 里每个房间记 `shell`（`contour` 或 `[x,z,width,depth]`，再加标高和层高）。`decor.py` 靠它判断家具是挪动了还是换掉了。
+3. 写 `reference.json`：`items` 里每件家具记 `style`（素材、尺寸、缩放）和 `at`（`RC_Item_<id>` 的世界矩阵），`rooms` 里每个房间记 `shell`（`contour` 或 `[x,z,width,depth]`，再加标高和层高）。`decor.py` 靠它判断家具是挪动了还是换掉了，换掉的不套用专门做法，见“渲染前检查”。
 4. 用 `PHOTO_DRAFT=1` 跑通，再出正式的一层，按“验收”检查，请用户看过再做其他楼层。
 
 `decor.py` 的约定：工作目录是 `private/photo-studio`，读 `scene/project.json`，在 `scene/base.blend` 里运行，存成 `scene/final.blend`。公用函数在 `blender/photo_common.py`（环境变量 `RC_TOOLS` 给出目录）。窗外的物件名以 `远景`、`远山`、`地面`、`门前路`、`植物_t_back`、`植物_t_street` 开头，prep 会把它们归入远景。
