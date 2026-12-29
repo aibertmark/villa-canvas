@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { budgetItem, budgetSections, PRICE_DATE, tiers } from '../src/budget-items.js'
 import { removeBudgetLine, renovationBudget, setBudgetLine, setBudgetOptions, tierText } from '../src/budget.js'
 import { budgetWorkbook } from '../src/budget-xlsx.js'
+import { adviceInput, ADVICE_TASK, applyAdvice, readAdvice } from '../src/budget-advice.js'
 
 const number = (min, max, text) => z.number().min(min).max(max).describe(text)
 const text = (max, note) => z.string().min(1).max(max).describe(note)
@@ -26,6 +27,8 @@ export function budgetTools(store, { define, edit, common, writeExport }) {
       include: flag('是否计入总价').optional(), local: flag('是否随地区系数浮动').optional(), note: text(200, '备注，如报价来源和日期').optional(),
       clear: z.array(z.enum(['quantity', 'rates', 'include', 'note'])).max(4).describe('恢复成自动值的字段').optional(),
       region: number(.3, 3, '地区系数，1 为不调整').optional(), management: number(0, .5, '施工管理费率，如 0.08').optional(), contingency: number(0, .5, '不可预见费率，如 0.1').optional(),
+      city: text(40, '城市，用于判断地区系数').optional(), brief: text(600, '用户对预算的要求，如总价目标').optional(),
+      advice: z.record(z.string(), z.unknown()).describe('核算结果，格式见 review 返回的 task').optional(),
       all: flag('show 时连数量为 0 的项目一起返回').optional(), ...common
     },
     actions: {
@@ -41,6 +44,16 @@ export function budgetTools(store, { define, edit, common, writeExport }) {
         const { project, scheme: target } = await store.view(scheme), b = renovationBudget(project)
         return { scheme: target, rooms: b.rooms, quantities: b.quantities, notes: b.notes }
       } },
+      review: { read: true, about: 'AI 核算第一步：返回核算规则和预算资料，由你核对单价、按城市调价、找漏项。不联网。得出结果后先用 apply 加 dryRun=true 预演，把建议讲给用户听，同意后再写入。', may: ['city', 'brief'], run: async ({ scheme, city, brief }) => {
+        const { project, scheme: target } = await store.view(scheme)
+        return { scheme: target, task: ADVICE_TASK, data: adviceInput(project, { city, brief }) }
+      } },
+      apply: { about: 'AI 核算第二步：检查 advice，一次写入全部可用的建议，备注标明「AI 估价」。用户已经填好的价不会改，dropped 列出没有采用的条目。', need: ['advice'], run: args => edit(args, p => {
+        const { list: all, dropped, notes } = readAdvice(args.advice, p), list = all.filter(x => !x.like), before = brief(renovationBudget(p))
+        for (const x of all) if (x.like) dropped.push(`漏项「${x.name}」：和已有的「${x.like}」相近，没有添加。确实需要时用 add_item`)
+        applyAdvice(p, list)
+        return { applied: list.map(({ key, type, custom, ...x }) => x), dropped, notes, before: before.total, ...after(p) }
+      }) },
       set_item: { about: '改一项的数量、单价、备注或是否计入。price 与 low、mid、high 二选一，三档要一起给。', need: ['id'], may: ['name', 'unit', 'quantity', 'low', 'mid', 'high', 'price', 'include', 'local', 'note', 'clear'], run: args => edit(args, p => {
         const own = !budgetItem.has(args.id), patch = {}
         for (const k of ['quantity', 'include', 'note', ...(own ? ['name', 'unit', 'local'] : [])]) if (args[k] !== undefined) patch[k] = args[k]

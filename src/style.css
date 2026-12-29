@@ -595,3 +595,19 @@ dialog.rc-tour[open]{display:block;position:fixed;inset:0;margin:0;width:100vw;h
 .budget-sums{display:grid;grid-template-columns:1fr auto;gap:5px;margin:12px 2px;font-size:14px}
 .budget-sums dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
 .budget-sums dt:last-of-type,.budget-sums dd:last-of-type{font-weight:600}
+.budget-ai{margin:12px 0;padding:12px;border:1px solid var(--green);border-radius:12px;background:#fff}
+.budget-ai h3{margin:0 0 4px}
+.budget-ai h4{margin:12px 0 2px;font-size:13px}
+.budget-ai>:is(input,textarea),.budget-ai details textarea{width:100%;margin-top:8px;padding:8px 10px;border:1px solid var(--rule);border-radius:8px;font:inherit;font-size:13px;color:var(--text);resize:vertical}
+.budget-ai small{display:block;margin-top:6px;font-size:12px;line-height:1.55}
+.budget-ai details{margin-top:8px;font-size:13px}
+.budget-ai summary{cursor:pointer}
+.budget-chips{display:flex;flex-wrap:wrap;gap:5px;margin:8px 0}
+.budget-chips button{min-height:28px;padding:3px 9px;border:1px solid var(--rule);border-radius:99px;font-size:12px;white-space:normal}
+.budget-tip{display:flex;gap:8px;padding:8px 0;border-top:1px solid var(--line);font-size:13px;cursor:pointer}
+.budget-tip input{flex:none;margin-top:3px}
+.budget-tip>span{display:grid;gap:2px;min-width:0}
+.budget-tip small{margin:0}
+.budget-tip .was{color:var(--muted)}
+.budget-ai-sum{margin:8px 0;font-weight:600;font-variant-numeric:tabular-nums}
+.budget-warn{color:#a8541c}

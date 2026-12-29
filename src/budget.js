@@ -1,5 +1,5 @@
 // 装修预算：工程量从设计直接量取，单价取参考价，两者都可以逐项改。网页、MCP 和 Excel 导出共用这一份计算。
-import { budgetDefaults, budgetItem, budgetItems, budgetSections, tiers } from './budget-items.js'
+import { AI_NOTE, budgetDefaults, budgetItem, budgetItems, budgetSections, tiers } from './budget-items.js'
 import { furnishings, resolveWalls } from './design.js'
 import { formatLevel, partitionLength, pointInPolygon, roomArea, roomContour, roomElevation, roomLevel, roomWalls } from './geometry.js'
 import { identify } from './interactions.js'
@@ -202,6 +202,8 @@ export function setBudgetLine(project, id, patch) {
   const extra = project.budget?.extra?.find(x => x.id === id)
   if (!extra && !budgetItem.has(id)) throw Error('没有编号为 ' + id + ' 的预算项目。')
   project.budget ??= {}
+  // 价改了，原来的 AI 依据就不再适用。
+  if (patch.rates !== undefined && patch.note === undefined && (extra || project.budget.lines?.[id])?.note?.startsWith(AI_NOTE)) patch = { ...patch, note: null }
   if (extra) {
     for (const [k, v] of Object.entries(patch)) {
       if (v !== null && v !== '') extra[k] = v

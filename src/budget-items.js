@@ -3,6 +3,8 @@
 
 export const PRICE_DATE = '2026 年 12 月'
 export const tiers = ['低档', '中档', '高档']
+/** AI 给的价在备注里以此开头，与用户自己填的报价区分。 */
+export const AI_NOTE = 'AI 估价：'
 export const budgetDefaults = { region: 1, management: .08, contingency: .1 }
 
 /** fee 表示计算施工管理费时包含这一类。 */

@@ -12,7 +12,7 @@ export const TOOLS = {
   photo: { title: '照片级画面', opener: '#photo' },
   calibrate: { title: '测绘尺寸联动校正', opener: '#calibrate', more: '校尺' },
   lines: { title: '水电三维管路示意', opener: '#lines', more: '水电' },
-  budget: { title: '装修预算', opener: '#budget', more: '预算' },
+  budget: { title: 'AI 装修预算', opener: '#budget', more: '预算' },
   cad: { title: 'CAD 施工图中心（含水电）', opener: '#cad', more: '施工图' },
   blender: { title: 'Blender 3D 建模与 MCP', opener: '#blender', more: 'Blender' },
   render: { title: '渲染中心与效果图画廊', opener: '#render', more: '渲染' }

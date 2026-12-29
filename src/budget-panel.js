@@ -2,6 +2,7 @@
 import { budgetItem, budgetSections } from './budget-items.js'
 import { budgetOptions, money, removeBudgetLine, renovationBudget, setBudgetLine, setBudgetOptions } from './budget.js'
 import { budgetWorkbook } from './budget-xlsx.js'
+import { aiBox } from './budget-ai-panel.js'
 import { button, el, saveText, select } from './dom.js'
 
 // 重画侧栏时保留展开状态。
@@ -25,7 +26,7 @@ function numberField(label, value, onChange, { max = 1e8, step = 'any', placehol
   return wrap
 }
 
-export function budgetPanel(panel, { design, project, other, scheme, notify, changed }) {
+export function budgetPanel(panel, { design, project, other, scheme, readOnly, notify, changed }) {
   const b = renovationBudget(design), options = budgetOptions(project)
   const edit = change => {
     try { change(); if (project.budget) project.version = 2 } catch (error) { return notify(error.message) }
@@ -42,10 +43,11 @@ export function budgetPanel(panel, { design, project, other, scheme, notify, cha
   panel.append(totals, el('p', `方案 ${scheme}，室内 ${b.indoorArea} ㎡。这是估算，不是报价。工程量按设计图量取，单价是参考价，拿到报价后点开项目改掉。`))
   const rest = renovationBudget(other).total
   if (rest.join() !== b.total.join()) panel.append(el('p', `另一方案：低档 ${wan(rest[0])}，中档 ${wan(rest[1])}，高档 ${wan(rest[2])}。`))
+  panel.append(aiBox({ design, project, scheme, readOnly, notify, changed, edit }))
   panel.append(button('导出预算 Excel', () => {
     saveText(`budget-${scheme}.xlsx`, budgetWorkbook(design), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
     notify('已导出预算。在 Excel 里改的内容不会回到这里。')
-  }, 'primary'))
+  }))
 
   const rates = el('div', '', 'budget-fields budget-options')
   const percent = v => Math.round(v * 1000) / 10
